@@ -1,0 +1,602 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the methods of two sets. Where one set ends, the other goes on with no partner, which is as if the
+-- first had only zeros there.
+from RattleGenerated.Prelude use ThisTarget
+mod Pairs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.fixedbitset.crate.needs {𝓁} as needs
+from Rattle.fixedbitset.specs.Lemmas.Bits use
+    beyond, bit_beyond, has_difference, has_grown, has_intersection, has_symmetric, has_union, length_difference,
+    length_grown, length_intersection, length_symmetric, length_union
+from Rattle.fixedbitset.crate.proofs.Numbers use numbers_append, numbers_at_most, numbers_same, numbers_until
+from Rattle.fixedbitset.crate.proofs.Words use Kept, held, is_of, past_of
+from Rattle.fixedbitset.specs use
+    difference, grown, has, intersection, joined, numbers, ones, ones_between, symmetric_difference, union
+from Rattle.fixedbitset.specs.Words use Joined, bit, both, needed
+from native.Bool use eqb, ltb
+from native.List use length, length-append
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Joining
+
+-- `x` stays if the other has nothing there.
+abbrev RightUnit : (Bool → Bool → Bool) → Type 0
+RightUnit op = (x : Bool) → op x false ≡ x
+
+or_unit : RightUnit λ x y. x || y
+or_unit true = refl
+or_unit false = refl
+
+without_unit : RightUnit λ x y. x && not y
+without_unit true = refl
+without_unit false = refl
+
+one_of_unit : RightUnit λ x y. cond y (not x) x
+one_of_unit _ = refl
+
+joined_has : (op : Bool → Bool → Bool) {a b new : List ℕ} {la lb : ℕ} {xs ys : List Bool}
+    → RightUnit op
+    → Kept a la xs → Kept b lb ys
+    → (length b ≤ length a) ⊎ ((y : Bool) → op false y ≡ false)
+    → Joined op (min (length a) (length b)) a b new
+    → (i : ℕ) → bit new i ≡ op (has xs i) (has ys i)
+joined_has op {a = a} {b = b} {new = new} {xs = xs} {ys = ys} unit kept_a kept_b side did i =
+    let n = min (length a) (length b) in
+    let cases : (i < 64 * n) ⊎ (64 * n ≤ i) = omega in
+    elim cases [
+      | inl low ↦
+          let early : ltb i (64 * n) ≡ true = grind only (low) in
+          did.1 i
+          ∙ ap (λ c. cond c (both op a b i) (bit a i)) early
+          ∙ ap (λ x. op x (bit b i)) (kept_a.2 i)
+          ∙ ap (op (has xs i)) (kept_b.2 i)
+      | inr high ↦
+          let late : ltb i (64 * n) ≡ false = grind only (high) in
+          did.1 i
+          ∙ ap (λ c. cond c (both op a b i) (bit a i)) late
+          ∙ kept_a.2 i
+          ∙ (let ends : (64 * length b ≤ i) ⊎ (64 * length a ≤ i × length a < length b) = grind only (high) in
+            elim ends [
+              | inl past_b ↦
+                  let none : has ys i ≡ false = sym (kept_b.2 i) ∙ bit_beyond b i past_b in
+                  sym (unit (has xs i)) ∙ ap (op (has xs i)) (sym none)
+              | inr past_a ↦
+                  let none : has xs i ≡ false = sym (kept_a.2 i) ∙ bit_beyond a i past_a.0 in
+                  elim side [
+                    | inl other ↦ absurd (omega only (other, past_a.1))
+                    | inr absorbs ↦ none ∙ sym (absorbs (has ys i)) ∙ ap (λ x. op x (has ys i)) (sym none)
+                  ]
+            ])
+    ]
+
+-- The set is grown first, and then joined word by word.
+grown_joined : (op : Bool → Bool → Bool) (result : List Bool) {a b old other written new : List ℕ} {la lb n : ℕ}
+    {xs ys grew : List Bool}
+    → RightUnit op
+    → Kept a la grew → Kept b lb ys
+    → n ≡ length ys → grew ≡ grown n xs
+    → old ≡ a → other ≡ b → written ≡ new
+    → Joined op (min (length old) (length other)) old other written
+    → length result ≡ max (length xs) (length ys)
+    → ((i : ℕ) → has result i ≡ op (has xs i) (has ys i))
+    → Kept new la result
+grown_joined op result {a = a} {b = b} {new = new} {la = la} {lb = lb} {n = n} {xs = xs} {ys = ys}
+    unit kept_a kept_b is_n grew before before_b after did size each =
+    let did_it : Joined op (min (length a) (length b)) a b new =
+            subst (λ it. Joined op (min (length a) (length b)) a b it) after
+              (subst (λ it. Joined op (min (length a) (length it)) a it _) before_b
+                (subst (λ it. Joined op (min (length it) (length _)) it _ _) before did)) in
+    let room : la ≡ max (length xs) (length ys) =
+            sym kept_a.1 ∙ ap length grew ∙ length_grown n xs
+            ∙ ap (λ m. max m (length xs)) is_n ∙ (let swap : max (length ys) (length xs) ≡ max (length xs) (length ys) = grind in swap) in
+    let more : lb ≤ la = grind only (room, kept_b.1) in
+    (did_it.0 ∙ kept_a.0, size ∙ sym room, λ i.
+      joined_has op unit kept_a kept_b (inl (omega only (kept_a.0, kept_b.0, more))) did_it i
+      ∙ ap (λ x. op x (has ys i)) (ap (λ it. has it i) grew ∙ has_grown n xs i)
+      ∙ sym (each i))
+
+pub impl-FixedBitSet-union_with-invariant_of-self : needs.impl-FixedBitSet-union_with-invariant_of-self-goal
+impl-FixedBitSet-union_with-invariant_of-self known =
+    let xs = known.args.self.old in
+    let ys = known.args.other.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let after = grown_joined (λ x y. x || y) (union xs ys) or_unit kept other known.len.ensures.value known.grow.ensures.value
+            known.deref_mut.ensures.before known.deref.ensures.value known.deref_mut.ensures.after known.join_with.ensures.value
+            (length_union xs ys) (has_union xs ys) in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-FixedBitSet-union_with-returns : needs.impl-FixedBitSet-union_with-returns-goal
+impl-FixedBitSet-union_with-returns known =
+    let xs = known.args.self.old in
+    let ys = known.args.other.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    known.end-self
+    ∙ is_of (grown_joined (λ x y. x || y) (union xs ys) or_unit kept other known.len.ensures.value known.grow.ensures.value
+        known.deref_mut.ensures.before known.deref.ensures.value known.deref_mut.ensures.after known.join_with.ensures.value
+        (length_union xs ys) (has_union xs ys))
+
+pub impl-FixedBitSet-symmetric_difference_with-invariant_of-self : needs.impl-FixedBitSet-symmetric_difference_with-invariant_of-self-goal
+impl-FixedBitSet-symmetric_difference_with-invariant_of-self known =
+    let xs = known.args.self.old in
+    let ys = known.args.other.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let after = grown_joined (λ x y. cond y (not x) x) (symmetric_difference xs ys) one_of_unit kept other
+            known.len.ensures.value known.grow.ensures.value known.deref_mut.ensures.before known.deref.ensures.value
+            known.deref_mut.ensures.after known.join_with.ensures.value (length_symmetric xs ys) (has_symmetric xs ys) in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-FixedBitSet-symmetric_difference_with-returns : needs.impl-FixedBitSet-symmetric_difference_with-returns-goal
+impl-FixedBitSet-symmetric_difference_with-returns known =
+    let xs = known.args.self.old in
+    let ys = known.args.other.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    known.end-self
+    ∙ is_of (grown_joined (λ x y. cond y (not x) x) (symmetric_difference xs ys) one_of_unit kept other
+        known.len.ensures.value known.grow.ensures.value known.deref_mut.ensures.before known.deref.ensures.value
+        known.deref_mut.ensures.after known.join_with.ensures.value (length_symmetric xs ys) (has_symmetric xs ys))
+
+without_absorbs : (y : Bool) → (false && not y) ≡ false
+without_absorbs _ = refl
+
+both_absorbs : (y : Bool) → (false && y) ≡ false
+both_absorbs _ = refl
+
+same_join : (op : Bool → Bool → Bool) {a b old other written new : List ℕ}
+    → old ≡ a → other ≡ b → written ≡ new
+    → Joined op (min (length old) (length other)) old other written
+    → Joined op (min (length a) (length b)) a b new
+same_join op {a = a} {b = b} before before_b after did =
+    subst (λ it. Joined op (min (length a) (length b)) a b it) after
+      (subst (λ it. Joined op (min (length a) (length it)) a it _) before_b
+        (subst (λ it. Joined op (min (length it) (length _)) it _ _) before did))
+
+pub impl-FixedBitSet-difference_with-returns : needs.impl-FixedBitSet-difference_with-returns-goal
+impl-FixedBitSet-difference_with-returns known =
+    let xs = known.args.self.old in
+    let ys = known.args.other.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let op : Bool → Bool → Bool = λ x y. x && not y in
+    let did = same_join op known.deref_mut.ensures.before known.deref.ensures.value known.deref_mut.ensures.after
+            known.join_with.ensures.value in
+    let after : Kept known.borrow-deref_mut.new known.fields_of-self.len (difference xs ys) =
+            (did.0 ∙ kept.0, length_difference xs ys ∙ kept.1, λ i.
+              joined_has op without_unit kept other (inr without_absorbs) did i ∙ sym (has_difference xs ys i)) in
+    known.end-self ∙ is_of after
+
+pub impl-FixedBitSet-intersect_with-returns : needs.impl-FixedBitSet-intersect_with-returns-goal
+impl-FixedBitSet-intersect_with-returns known =
+    let xs = known.args.self.old in
+    let ys = known.args.other.now in
+    let a = known.fields_of-self.words in
+    let b = known.fields_of-other.words in
+    let middle = known.borrow-deref_mut.new in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let op : Bool → Bool → Bool = λ x y. x && y in
+    let did = same_join op known.deref_mut.ensures.before known.deref.ensures.value known.deref_mut.ensures.after
+            known.join_with.ensures.value in
+    let cleared = known.clear_from.ensures.value in
+    let after : Kept known.borrow-deref_mut-2.new known.fields_of-self.len (intersection xs ys) =
+            (sym (ap length known.deref_mut-2.ensures.after) ∙ cleared.0 ∙ ap length known.deref_mut-2.ensures.before
+                ∙ did.0 ∙ kept.0,
+              length_intersection xs ys ∙ kept.1, λ i.
+                ap (λ it. bit it i) (sym known.deref_mut-2.ensures.after)
+                ∙ cleared.1 i
+                ∙ ap (λ it. ltb i (64 * known.len.result) && bit it i) known.deref_mut-2.ensures.before
+                ∙ ap (λ n. ltb i (64 * n) && bit middle i) known.len.ensures.value
+                ∙ cut {a = a} {b = b} {middle = middle} kept other did i
+                ∙ sym (has_intersection xs ys i)) in
+    known.end-self ∙ is_of after
+  where
+    cut : {a b middle : List ℕ} {la lb : ℕ} {xs ys : List Bool}
+        → Kept a la xs → Kept b lb ys
+        → Joined (λ x y. x && y) (min (length a) (length b)) a b middle
+        → (i : ℕ) → (ltb i (64 * length b) && bit middle i) ≡ (has xs i && has ys i)
+    cut {a = a} {b = b} {middle = middle} {xs = xs} {ys = ys} kept other did i =
+        let cases : (i < 64 * length b) ⊎ (64 * length b ≤ i) = omega in
+        elim cases [
+          | inl low ↦
+              let early : ltb i (64 * length b) ≡ true = grind only (low) in
+              ap (λ c. c && bit middle i) early
+              ∙ did.1 i
+              ∙ (let sides : (i < 64 * min (length a) (length b)) ⊎ ((64 * length a ≤ i) × (64 * min (length a) (length b) ≤ i)) = grind only (low) in
+                elim sides [
+                  | inl inside_both ↦
+                      let yes_now : ltb i (64 * min (length a) (length b)) ≡ true = grind only (inside_both) in
+                      ap (λ c. cond c (both (λ x y. x && y) a b i) (bit a i)) yes_now
+                      ∙ ap (λ x. x && bit b i) (kept.2 i)
+                      ∙ ap (λ y. has xs i && y) (other.2 i)
+                  | inr past_a ↦
+                      let no_now : ltb i (64 * min (length a) (length b)) ≡ false = grind only (past_a.1) in
+                      let none : bit a i ≡ false = bit_beyond a i past_a.0 in
+                      ap (λ c. cond c (both (λ x y. x && y) a b i) (bit a i)) no_now
+                      ∙ none
+                      ∙ ap (λ x. x && has ys i) (sym none ∙ kept.2 i)
+                ])
+          | inr high ↦
+              let late : ltb i (64 * length b) ≡ false = grind only (high) in
+              let none : has ys i ≡ false = sym (other.2 i) ∙ bit_beyond b i high in
+              ap (λ c. c && bit middle i) late ∙ sym (ap (λ y. has xs i && y) none ∙ never (has xs i))
+        ]
+      where
+        never : (x : Bool) → (x && false) ≡ false
+        never true = refl
+        never false = refl
+
+-- ---- Counting
+
+same_both : (op : Bool → Bool → Bool) {a b read other : List ℕ} {la lb : ℕ} {xs ys : List Bool}
+    → Kept a la xs → Kept b lb ys → read ≡ a → other ≡ b
+    → numbers (both op read other) 0 (64 * min (length read) (length other))
+      ≡ numbers (joined op xs ys) 0 (64 * min (needed (length xs)) (needed (length ys)))
+same_both op {read = read} {other = other} {xs = xs} {ys = ys} kept_a kept_b is_a is_b =
+    let size_a : length read ≡ needed (length xs) = ap length is_a ∙ kept_a.0 ∙ ap needed (sym kept_a.1) in
+    let size_b : length other ≡ needed (length ys) = ap length is_b ∙ kept_b.0 ∙ ap needed (sym kept_b.1) in
+    ap (λ n. numbers (both op read other) 0 (64 * min n (length other))) size_a
+    ∙ ap (λ n. numbers (both op read other) 0 (64 * min (needed (length xs)) n)) size_b
+    ∙ numbers_same (both op read other) (joined op xs ys) 0 (64 * min (needed (length xs)) (needed (length ys))) λ i _ _.
+        ap (λ x. op x (bit other i)) (ap (λ it. bit it i) is_a ∙ kept_a.2 i)
+        ∙ ap (op (has xs i)) (ap (λ it. bit it i) is_b ∙ kept_b.2 i)
+
+pub impl-FixedBitSet-2-is_none_joined-returns : needs.impl-FixedBitSet-2-is_none_joined-returns-goal
+impl-FixedBitSet-2-is_none_joined-returns g known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    known.is_none_joined.ensures.value
+    ∙ ap (λ l. eqb (length l) 0)
+        (same_both g.J-Join.on_bits kept other known.deref.ensures.value known.deref-2.ensures.value)
+
+-- No more numbers pass than there is room for in the longer set.
+few : (op : Bool → Bool → Bool) (xs ys : List Bool) (until : ℕ) → op false false ≡ false
+    → length (numbers (joined op xs ys) 0 until) ≤ max (length xs) (length ys)
+few op xs ys until of_none =
+    let f = joined op xs ys in
+    let room = max (length xs) (length ys) in
+    let cases : (until ≤ room) ⊎ (room ≤ until) = omega in
+    elim cases [
+      | inl short ↦ omega only (numbers_at_most f 0 until, short)
+      | inr long ↦
+          let same = numbers_until f 0 room until long (after f of_none) in
+          omega only (ap length same, numbers_at_most f 0 room)
+    ]
+  where
+    after : (f : ℕ → Bool) → op false false ≡ false → (i : ℕ) → 0 + max (length xs) (length ys) ≤ i → joined op xs ys i ≡ false
+    after _ none i over =
+        ap (λ x. op x (has ys i)) (beyond xs i (omega over)) ∙ ap (op false) (beyond ys i (omega over)) ∙ none
+
+pub impl-FixedBitSet-2-count_joined-returns-clause-fits : needs.impl-FixedBitSet-2-count_joined-returns-clause-fits-goal
+impl-FixedBitSet-2-count_joined-returns-clause-fits _ known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    (omega only (kept.1, known.ranges-fields_of-self.self-len, known.wide_words.address_space),
+      omega only (other.1, known.ranges-fields_of-other.other-len, known.wide_words.address_space))
+
+pub impl-FixedBitSet-2-count_joined-returns-clause-is : needs.impl-FixedBitSet-2-count_joined-returns-clause-is-goal
+impl-FixedBitSet-2-count_joined-returns-clause-is g known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let op = g.J-Join.on_bits in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let until = 64 * min (needed (length xs)) (needed (length ys)) in
+    known.count_joined.ensures.value
+    ∙ ap (λ l. length l % 2 ^ 64) (same_both op kept other known.deref.ensures.value known.deref-2.ensures.value)
+    ∙ mod-eq_of_lt (omega only (few op xs ys until g.J-Join.of_none, kept.1, other.1, known.ranges-fields_of-self.self-len,
+        known.ranges-fields_of-other.other-len, known.wide_words.address_space))
+
+-- ---- What is left of the longer set
+
+pub impl-FixedBitSet-2-count_past-count_between-requires : needs.impl-FixedBitSet-2-count_past-count_between-requires-goal
+impl-FixedBitSet-2-count_past-count_between-requires known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    (omega only (known.if-start-len.is, known.len.ensures.value, known.len-then-start-len.ensures.value, kept.0, kept.1),
+      omega only (known.len-then-start-len.ensures.value))
+
+-- From where to where, as the code says it and as the contract does.
+same_past : (xs : List Bool) {start end from until : ℕ} → start ≡ from → end ≡ until
+    → ones_between xs start end ≡ ones_between xs from until
+same_past xs {start = start} {end = end} {from = from} {until = until} is_start is_end =
+    ap (λ s. ones_between xs s end) is_start ∙ ap (ones_between xs from) is_end
+
+nothing_past : (xs : List Bool) (from : ℕ) → length xs ≤ from → ones_between xs from (length xs) ≡ []
+nothing_past xs from past =
+    let none : length xs - from ≡ 0 = omega only (past) in
+    ap (numbers (has xs) from) none
+
+pub impl-FixedBitSet-2-count_past-returns : needs.impl-FixedBitSet-2-count_past-returns-goal
+impl-FixedBitSet-2-count_past-returns known =
+    let xs = known.args.self.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let from = 64 * needed (length known.args.other.now) in
+    elim known.if-start-len.branch [
+      | inl way ↦
+          way.value-is
+          ∙ way.count_between.ensures.value
+          ∙ ap length (same_past xs (omega only (known.len-start.ensures.value, other.0, other.1))
+              way.len-then-start-len.ensures.value)
+      | inr way ↦
+          way.value-is
+          ∙ sym (ap length (nothing_past xs from (omega only (way.if-start-len.is, known.len.ensures.value,
+              known.len-start.ensures.value, kept.0, kept.1, other.0, other.1))))
+    ]
+
+pub impl-FixedBitSet-2-is_none_past-is_none_between-requires : needs.impl-FixedBitSet-2-is_none_past-is_none_between-requires-goal
+impl-FixedBitSet-2-is_none_past-is_none_between-requires known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    (omega only (known.if-start-len.is, known.len.ensures.value, known.len-else-start-len.ensures.value, kept.0, kept.1),
+      omega only (known.len-else-start-len.ensures.value))
+
+pub impl-FixedBitSet-2-is_none_past-returns : needs.impl-FixedBitSet-2-is_none_past-returns-goal
+impl-FixedBitSet-2-is_none_past-returns known =
+    let xs = known.args.self.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let from = 64 * needed (length known.args.other.now) in
+    let is_start : known.len-start.result * 64 ≡ from = omega only (known.len-start.ensures.value, other.0, other.1) in
+    elim known.after-if-start-len.branch [
+      | inl way ↦
+          way.value-is
+          ∙ elim way.after-if-start-len-2.branch [
+            | inl short ↦
+                sym (ap (λ l. eqb (length l) 0) (nothing_past xs from (omega only (short.if-start-len.is,
+                  known.len.ensures.value, known.len-start.ensures.value, kept.0, kept.1, other.0, other.1))))
+            | inr long ↦
+                sym long.if-is_none_between.is
+                ∙ long.is_none_between.ensures.value
+                ∙ ap (λ l. eqb (length l) 0) (same_past xs is_start long.len-else-start-len.ensures.value)
+          ]
+      | inr way ↦
+          way.value-is
+          ∙ sym way.if-is_none_between.is
+          ∙ way.is_none_between.ensures.value
+          ∙ ap (λ l. eqb (length l) 0) (same_past xs is_start way.len-else-start-len.ensures.value)
+    ]
+
+-- ---- Both sets, whole
+
+-- The words that only the first set has.
+only_first : (op : Bool → Bool → Bool) (xs ys : List Bool) → RightUnit op
+    → needed (length ys) ≤ needed (length xs)
+    → length (numbers (joined op xs ys) 0 (64 * needed (length xs)))
+      ≡ length (numbers (joined op xs ys) 0 (64 * needed (length ys)))
+        + length (ones_between xs (64 * needed (length ys)) (length xs))
+only_first op xs ys unit shorter =
+    let f = joined op xs ys in
+    let long = 64 * needed (length xs) in
+    let short = 64 * needed (length ys) in
+    let parts : long ≡ short + (long - short) = omega only (shorter) in
+    let here : 0 + short ≡ short = omega in
+    let alone : numbers f short (long - short) ≡ numbers (has xs) short (long - short) =
+            numbers_same f (has xs) short (long - short) λ i low _.
+              ap (op (has xs i)) (beyond ys i (omega only (low))) ∙ unit (has xs i) in
+    let trimmed : numbers (has xs) short (long - short) ≡ numbers (has xs) short (length xs - short) =
+            numbers_until (has xs) short (length xs - short) (long - short) omega λ i low.
+              beyond xs i (omega only (low)) in
+    ap (λ n. length (numbers f 0 n)) parts
+    ∙ ap length (numbers_append f 0 short (long - short))
+    ∙ length-append (numbers f 0 short) (numbers f (0 + short) (long - short))
+    ∙ ap (λ s. length (numbers f 0 short) + length (numbers f s (long - short))) here
+    ∙ ap (λ l. length (numbers f 0 short) + length l) (alone ∙ trimmed)
+
+-- The bits of a result, up to a whole number of words.
+whole : (op : Bool → Bool → Bool) (xs ys result : List Bool) (n : ℕ)
+    → ((i : ℕ) → has result i ≡ op (has xs i) (has ys i))
+    → length result ≤ n
+    → length (ones result) ≡ length (numbers (joined op xs ys) 0 n)
+whole op xs ys result n each fits =
+    let f = joined op xs ys in
+    ap length (numbers_same (has result) f 0 (length result) λ i _ _. each i)
+    ∙ sym (ap length (numbers_until f 0 (length result) n fits λ i over.
+        sym (each i) ∙ beyond result i (omega only (over))))
+
+least : {a b : ℕ} → b ≤ a → min a b ≡ b
+least less = grind only (less)
+
+least_first : {a b : ℕ} → a ≤ b → min a b ≡ a
+least_first less = grind only (less)
+
+-- If each set's numbers count where the other has ended, then the two ends complete the count.
+all_three : (op : Bool → Bool → Bool) (xs ys result : List Bool)
+    → RightUnit op → ((y : Bool) → op false y ≡ y)
+    → length result ≡ max (length xs) (length ys)
+    → ((i : ℕ) → has result i ≡ op (has xs i) (has ys i))
+    → length (numbers (joined op xs ys) 0 (64 * min (needed (length xs)) (needed (length ys))))
+        + length (ones_between xs (64 * needed (length ys)) (length xs))
+        + length (ones_between ys (64 * needed (length xs)) (length ys))
+      ≡ length (ones result)
+all_three op xs ys result unit left_unit size each =
+    let na = needed (length xs) in
+    let nb = needed (length ys) in
+    let f = joined op xs ys in
+    let cases : (nb ≤ na) ⊎ (na ≤ nb) = omega in
+    elim cases [
+      | inl shorter ↦
+          let none : length (ones_between ys (64 * na) (length ys)) ≡ 0 =
+                  ap length (nothing_past ys (64 * na) (omega only (shorter))) in
+          let front : length (numbers f 0 (64 * min na nb)) ≡ length (numbers f 0 (64 * nb)) =
+                  ap (λ n. length (numbers f 0 (64 * n))) (least shorter) in
+          let joint = only_first op xs ys unit shorter in
+          let all = whole op xs ys result (64 * na) each (omega only (size, shorter)) in
+          omega only (none, front, joint, all)
+      | inr longer ↦
+          let none : length (ones_between xs (64 * nb) (length xs)) ≡ 0 =
+                  ap length (nothing_past xs (64 * nb) (omega only (longer))) in
+          let front : length (numbers f 0 (64 * min na nb)) ≡ length (numbers f 0 (64 * na)) =
+                  ap (λ n. length (numbers f 0 (64 * n))) (least_first longer) in
+          let joint : length (numbers f 0 (64 * nb))
+                  ≡ length (numbers f 0 (64 * na)) + length (ones_between ys (64 * na) (length ys)) =
+                  only_first (λ y x. op x y) ys xs left_unit longer in
+          let all = whole op xs ys result (64 * nb) each (omega only (size, longer)) in
+          omega only (none, front, joint, all)
+    ]
+
+-- If only the first set's numbers count there.
+first_two : (op : Bool → Bool → Bool) (xs ys result : List Bool)
+    → RightUnit op
+    → length result ≡ length xs
+    → ((i : ℕ) → has result i ≡ op (has xs i) (has ys i))
+    → length (numbers (joined op xs ys) 0 (64 * min (needed (length xs)) (needed (length ys))))
+        + length (ones_between xs (64 * needed (length ys)) (length xs))
+      ≡ length (ones result)
+first_two op xs ys result unit size each =
+    let na = needed (length xs) in
+    let nb = needed (length ys) in
+    let f = joined op xs ys in
+    let all = whole op xs ys result (64 * na) each (omega only (size)) in
+    let cases : (nb ≤ na) ⊎ (na ≤ nb) = omega in
+    elim cases [
+      | inl shorter ↦
+          let front : length (numbers f 0 (64 * min na nb)) ≡ length (numbers f 0 (64 * nb)) =
+                  ap (λ n. length (numbers f 0 (64 * n))) (least shorter) in
+          let joint = only_first op xs ys unit shorter in
+          omega only (front, joint, all)
+      | inr longer ↦
+          let none : length (ones_between xs (64 * nb) (length xs)) ≡ 0 =
+                  ap length (nothing_past xs (64 * nb) (omega only (longer))) in
+          let front : length (numbers f 0 (64 * min na nb)) ≡ length (numbers f 0 (64 * na)) =
+                  ap (λ n. length (numbers f 0 (64 * n))) (least_first longer) in
+          omega only (none, front, all)
+    ]
+
+both_only : (xs ys : List Bool)
+    → length (numbers (joined (λ x y. x && y) xs ys) 0 (64 * min (needed (length xs)) (needed (length ys))))
+      ≡ length (ones (intersection xs ys))
+both_only xs ys =
+    let na = needed (length xs) in
+    let nb = needed (length ys) in
+    let f = joined (λ x y. x && y) xs ys in
+    let all = whole (λ x y. x && y) xs ys (intersection xs ys) (64 * na) (has_intersection xs ys)
+            (omega only (length_intersection xs ys)) in
+    let less : 64 * min na nb ≤ 64 * na = grind in
+    let rest = numbers_until f 0 (64 * min na nb) (64 * na) less λ i over.
+            let cases : (64 * na ≤ i) ⊎ (64 * nb ≤ i) = grind only (over) in
+            elim cases [
+              | inl past_x ↦ ap (λ x. x && has ys i) (beyond xs i (omega only (past_x)))
+              | inr past_y ↦ ap (λ y. has xs i && y) (beyond ys i (omega only (past_y))) ∙ never (has xs i)
+            ] in
+    sym (all ∙ ap length rest)
+  where
+    never : (x : Bool) → (x && false) ≡ false
+    never true = refl
+    never false = refl
+
+or_left : (y : Bool) → (false || y) ≡ y
+or_left _ = refl
+
+one_of_left : (y : Bool) → cond y (not false) false ≡ y
+one_of_left true = refl
+one_of_left false = refl
+
+union_total : (xs ys : List Bool)
+    → length (numbers (joined (λ x y. x || y) xs ys) 0 (64 * min (needed (length xs)) (needed (length ys))))
+        + length (ones_between xs (64 * needed (length ys)) (length xs))
+        + length (ones_between ys (64 * needed (length xs)) (length ys))
+      ≡ length (ones (union xs ys))
+union_total xs ys = all_three (λ x y. x || y) xs ys (union xs ys) or_unit or_left (length_union xs ys) (has_union xs ys)
+
+symmetric_total : (xs ys : List Bool)
+    → length (numbers (joined (λ x y. cond y (not x) x) xs ys) 0 (64 * min (needed (length xs)) (needed (length ys))))
+        + length (ones_between xs (64 * needed (length ys)) (length xs))
+        + length (ones_between ys (64 * needed (length xs)) (length ys))
+      ≡ length (ones (symmetric_difference xs ys))
+symmetric_total xs ys =
+    all_three (λ x y. cond y (not x) x) xs ys (symmetric_difference xs ys) one_of_unit one_of_left
+      (length_symmetric xs ys) (has_symmetric xs ys)
+
+difference_total : (xs ys : List Bool)
+    → length (numbers (joined (λ x y. x && not y) xs ys) 0 (64 * min (needed (length xs)) (needed (length ys))))
+        + length (ones_between xs (64 * needed (length ys)) (length xs))
+      ≡ length (ones (difference xs ys))
+difference_total xs ys =
+    first_two (λ x y. x && not y) xs ys (difference xs ys) without_unit (length_difference xs ys) (has_difference xs ys)
+
+pub impl-FixedBitSet-union_count-overflow_add-result : needs.impl-FixedBitSet-union_count-overflow_add-result-goal
+impl-FixedBitSet-union_count-overflow_add-result known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    omega only (known.count_joined.ensures.is, known.count_past.ensures.value, union_total xs ys,
+      numbers_at_most (has (union xs ys)) 0 (length (union xs ys)), length_union xs ys,
+      known.count_joined.ensures.fits.0, known.count_joined.ensures.fits.1, known.wide_words.address_space)
+
+pub impl-FixedBitSet-union_count-overflow_add-result-2 : needs.impl-FixedBitSet-union_count-overflow_add-result-2-goal
+impl-FixedBitSet-union_count-overflow_add-result-2 known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    omega only (known.count_joined.ensures.is, known.count_past.ensures.value, known.count_past-2.ensures.value,
+      union_total xs ys, numbers_at_most (has (union xs ys)) 0 (length (union xs ys)), length_union xs ys,
+      known.count_joined.ensures.fits.0, known.count_joined.ensures.fits.1, known.wide_words.address_space)
+
+pub impl-FixedBitSet-union_count-returns : needs.impl-FixedBitSet-union_count-returns-goal
+impl-FixedBitSet-union_count-returns known =
+    omega only (known.count_joined.ensures.is, known.count_past.ensures.value, known.count_past-2.ensures.value,
+      union_total known.args.self.now known.args.other.now)
+
+pub impl-FixedBitSet-symmetric_difference_count-overflow_add-result : needs.impl-FixedBitSet-symmetric_difference_count-overflow_add-result-goal
+impl-FixedBitSet-symmetric_difference_count-overflow_add-result known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    omega only (known.count_joined.ensures.is, known.count_past.ensures.value, symmetric_total xs ys,
+      numbers_at_most (has (symmetric_difference xs ys)) 0 (length (symmetric_difference xs ys)), length_symmetric xs ys,
+      known.count_joined.ensures.fits.0, known.count_joined.ensures.fits.1, known.wide_words.address_space)
+
+pub impl-FixedBitSet-symmetric_difference_count-overflow_add-result-2 : needs.impl-FixedBitSet-symmetric_difference_count-overflow_add-result-2-goal
+impl-FixedBitSet-symmetric_difference_count-overflow_add-result-2 known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    omega only (known.count_joined.ensures.is, known.count_past.ensures.value, known.count_past-2.ensures.value,
+      symmetric_total xs ys, numbers_at_most (has (symmetric_difference xs ys)) 0 (length (symmetric_difference xs ys)), length_symmetric xs ys,
+      known.count_joined.ensures.fits.0, known.count_joined.ensures.fits.1, known.wide_words.address_space)
+
+pub impl-FixedBitSet-symmetric_difference_count-returns : needs.impl-FixedBitSet-symmetric_difference_count-returns-goal
+impl-FixedBitSet-symmetric_difference_count-returns known =
+    omega only (known.count_joined.ensures.is, known.count_past.ensures.value, known.count_past-2.ensures.value,
+      symmetric_total known.args.self.now known.args.other.now)
+
+pub impl-FixedBitSet-difference_count-overflow_add-result : needs.impl-FixedBitSet-difference_count-overflow_add-result-goal
+impl-FixedBitSet-difference_count-overflow_add-result known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    omega only (known.count_joined.ensures.is, known.count_past.ensures.value, difference_total xs ys,
+      numbers_at_most (has (difference xs ys)) 0 (length (difference xs ys)), length_difference xs ys,
+      known.count_joined.ensures.fits.0, known.wide_words.address_space)
+
+pub impl-FixedBitSet-difference_count-returns : needs.impl-FixedBitSet-difference_count-returns-goal
+impl-FixedBitSet-difference_count-returns known =
+    omega only (known.count_joined.ensures.is, known.count_past.ensures.value,
+      difference_total known.args.self.now known.args.other.now)
+
+pub impl-FixedBitSet-intersection_count-returns : needs.impl-FixedBitSet-intersection_count-returns-goal
+impl-FixedBitSet-intersection_count-returns known =
+    known.count_joined.ensures.is ∙ both_only known.args.self.now known.args.other.now
+
+pub impl-FixedBitSet-is_disjoint-returns : needs.impl-FixedBitSet-is_disjoint-returns-goal
+impl-FixedBitSet-is_disjoint-returns known =
+    known.is_none_joined.ensures.value ∙ ap (λ n. eqb n 0) (both_only known.args.self.now known.args.other.now)
+
+pub impl-FixedBitSet-is_subset-returns : needs.impl-FixedBitSet-is_subset-returns-goal
+impl-FixedBitSet-is_subset-returns known =
+    let total = difference_total known.args.self.now known.args.other.now in
+    elim known.after-if-is_none_joined.branch [
+      | inl way ↦
+          grind only (way.value-is, way.if-is_none_joined.is, way.is_none_past.ensures.value, way.if-is_none_past.is,
+            known.is_none_joined.ensures.value, total)
+      | inr way ↦ elim way.not-then-is_none_joined.branch [
+        | inl some_front ↦
+            grind only (way.value-is, some_front.if-is_none_joined.is, known.is_none_joined.ensures.value, total)
+        | inr some_back ↦
+            grind only (way.value-is, some_back.is_none_past.ensures.value, some_back.if-is_none_past.is, total)
+      ]
+    ]

@@ -1,0 +1,165 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.fixedbitset.crate.given {𝓁} as asked_for
+from Rattle.fixedbitset.crate.proofs.Numbers use Masks, picked_of, within
+from Rattle.core.specs.Traits.Iterator use Yields
+from Rattle.fixedbitset.specs use added_all, digits, numbers
+from Rattle.fixedbitset.specs.Spans use Sound, left, zeroes_left
+from Rattle.fixedbitset.specs.Words use Changed, Joined, bit, both, inside
+from RattleGenerated.Logic.Constants {𝓁} use bool_parameter
+from native.Bool use eqb
+from native.List use length, take
+from std.Bool use Bool, not, ◌&&◌
+from std.List use List, []
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub words-join_with : (g : _) → asked_for.words-join_with-given g
+words-join_with g = record {
+  loop-i = λ now. now.i ≤ now.n × Joined g.J-Join.on_bits now.i now.args.words.old now.other.now now.words.old;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+-- The words from `start` to before `i` are 0.
+abbrev pub words-clear_from : asked_for.words-clear_from-given
+words-clear_from = record {
+  loop-i = λ now.
+      (now.start ≤ now.i)
+      × (length now.words.old ≡ length now.args.words.old)
+      × ((i : ℕ) → bit now.words.old i ≡ (not (inside (64 * now.start) (64 * now.i) i) && bit now.args.words.old i));
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub words-count_joined : (g : _) → asked_for.words-count_joined-given g
+words-count_joined g = record {
+  loop-i = λ now.
+      (now.i ≤ now.n)
+      × (now.sum ≡ length (numbers (both g.J-Join.on_bits now.words.now now.other.now) 0 (64 * now.i)) % 2 ^ 64);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub words-is_none_joined_in : (g : _) → asked_for.words-is_none_joined_in-given g
+words-is_none_joined_in g = record {
+  loop-i = λ now.
+      let bits = both g.J-Join.on_bits now.words.now now.other.now in
+      now.i ≤ now.count × eqb now.any 0 ≡ eqb (length (numbers bits (64 * now.start) (64 * now.i))) 0;
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub words-is_none_joined : (g : _) → asked_for.words-is_none_joined-given g
+words-is_none_joined g = record {
+  loop-n = λ now.
+      (now.i ≤ now.n) × (numbers (both g.J-Join.on_bits now.words.now now.other.now) 0 (64 * now.i) ≡ []);
+  loop-n-measure = λ now. now.n - now.i;
+}
+
+abbrev pub words-change_range : (g : _) → asked_for.words-change_range-given g
+words-change_range g = record {
+  loop-i = λ now.
+      (now.start / 64 ≤ now.i × now.i ≤ now.last / 64)
+      × Masks now.mask now.start now.i
+      × Changed g.C-Change.on_bit now.start (64 * now.i) now.args.words.old now.words.old;
+  loop-i-measure = λ now. now.last / 64 - now.i;
+}
+
+abbrev pub words-count_range : asked_for.words-count_range-given
+words-count_range = record {
+  loop-i = λ now.
+      (now.first < now.i × now.i ≤ now.stop)
+      × (now.sum ≡ length (numbers (within (bit now.words.now) now.start now.end) 0 (64 * now.i)) % 2 ^ 64);
+  loop-i-measure = λ now. now.stop - now.i;
+}
+
+abbrev pub words-is_none_in : (g : _) → asked_for.words-is_none_in-given g
+words-is_none_in g = record {
+  loop-i = λ now.
+      let bits : ℕ → Bool = λ i. g.R-Read.on_bit (bit now.words.now i) in
+      now.i ≤ now.count × eqb now.any 0 ≡ eqb (length (numbers bits (64 * now.start) (64 * now.i))) 0;
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub words-is_none_in_range : (g : _) → asked_for.words-is_none_in_range-given g
+words-is_none_in_range g = record {
+  loop-stop = λ now.
+      (now.first < now.i × now.i ≤ now.stop)
+      × (numbers (within (λ i. g.R-Read.on_bit (bit now.words.now i)) now.start now.end) 0 (64 * now.i) ≡ []);
+  loop-stop-measure = λ now. now.stop - now.i;
+}
+
+-- What is left stays the same while the loop looks for a word with a bit that is set.
+abbrev pub ones-impl-Span-next : asked_for.ones-impl-Span-next-given
+ones-impl-Span-next = record {
+  loop-self = λ now.
+      Sound now.words.now now.self.old.from now.self.old.back now.self.old.to
+      × left now.words.now now.self.old.front now.self.old.from now.self.old.back now.self.old.to
+        ≡ left now.words.now now.args.self.old.front now.args.self.old.from now.args.self.old.back now.args.self.old.to;
+  loop-self-measure = λ now. now.self.to - now.self.from;
+}
+
+abbrev pub ones-impl-Span-next_back : asked_for.ones-impl-Span-next_back-given
+ones-impl-Span-next_back = record {
+  loop-self = λ now.
+      Sound now.words.now now.self.old.from now.self.old.back now.self.old.to
+      × left now.words.now now.self.old.front now.self.old.from now.self.old.back now.self.old.to
+        ≡ left now.words.now now.args.self.old.front now.args.self.old.from now.args.self.old.back now.args.self.old.to;
+  loop-self-measure = λ now. now.self.to - now.self.from;
+}
+
+abbrev pub ones-impl-Iterator-for-Zeroes-a-next : asked_for.ones-impl-Iterator-for-Zeroes-a-next-given
+ones-impl-Iterator-for-Zeroes-a-next = record {
+  loop-self = λ now.
+      let words = now.fields_of-self.words.now in
+      let len = now.fields_of-self.len in
+      now.fields_of-self.from < max 1 (length words)
+      × ((now.fields_of-self.front ≡ 0) ⊎ (now.fields_of-self.from < length words))
+      × zeroes_left words now.fields_of-self.front now.fields_of-self.from len
+        ≡ zeroes_left words now.fields_of-self-initial.front now.fields_of-self-initial.from len;
+  loop-self-measure = λ now. length now.fields_of-self.words.now - now.fields_of-self.from;
+}
+
+-- A number that is passed over isn't among those.
+abbrev pub sets-impl-Among-a-IN-next : (g : _) → asked_for.sets-impl-Among-a-IN-next-given g
+sets-impl-Among-a-IN-next g = record {
+  loop-self = λ now.
+      (now.self.old.other ≡ now.args.self.old.other)
+      × (picked_of now.args.self.old.other.now (bool_parameter g.IN) now.self.old.numbers
+        ≡ picked_of now.args.self.old.other.now (bool_parameter g.IN) now.args.self.old.numbers);
+  loop-self-measure = λ now. length now.self.numbers;
+}
+
+abbrev pub sets-impl-Among-a-IN-next_back : (g : _) → asked_for.sets-impl-Among-a-IN-next_back-given g
+sets-impl-Among-a-IN-next_back g = record {
+  loop-self = λ now.
+      (now.self.old.other ≡ now.args.self.old.other)
+      × (picked_of now.args.self.old.other.now (bool_parameter g.IN) now.self.old.numbers
+        ≡ picked_of now.args.self.old.other.now (bool_parameter g.IN) now.args.self.old.numbers);
+  loop-self-measure = λ now. length now.self.numbers;
+}
+
+abbrev pub traits-impl-FixedBitSet-digits : asked_for.traits-impl-FixedBitSet-digits-given
+traits-impl-FixedBitSet-digits = record {
+  loop-i = λ now.
+      now.i ≤ length now.self.now × now.text ≡ digits (take now.i now.self.now);
+  loop-i-measure = λ now. length now.self - now.i;
+}
+
+-- The numbers that the iterator gave so far are added.
+abbrev pub filling-impl-FixedBitSet-add_all : (g : _) → asked_for.filling-impl-FixedBitSet-add_all-given g
+filling-impl-FixedBitSet-add_all g = record {
+  loop-numbers = λ now.
+      (added : List ℕ)
+      × Yields g.I-Iterator.next_gives now.args.numbers added now.numbers
+      × (now.self.old ≡ added_all now.args.self.old added);
+}
+
+abbrev pub filling-some_of : (g : _) → asked_for.filling-some_of-given g
+filling-some_of g = record {
+  loop-some = λ now.
+      length now.some ≤ now.most × Yields g.I-Iterator.next_gives now.args.items now.some now.items;
+}

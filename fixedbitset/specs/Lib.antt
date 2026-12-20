@@ -1,0 +1,149 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a set is, and what each operation does to it. A set is the list of its bits, with the one of 0 first, so its
+-- length says how many numbers there is room for. Nothing here speaks of words: for these, see Words.antt.
+pub mod Lemmas
+pub mod Numbers
+pub mod Spans
+pub mod Words
+pub use Rattle.fixedbitset.specs.Spans as spans
+pub use Rattle.fixedbitset.specs.Words as words
+pub use Rattle.core.specs.Sequences.Slice.Bound as bound
+pub use Rattle.core.specs.Traits.Clone as clone
+pub use Rattle.core.specs.Traits.Cmp as cmp
+pub use Rattle.core.specs.Traits.Hash as hash
+pub use Rattle.core.specs.Traits.Iterator as iter
+pub use Rattle.core.specs.Traits.Iterator.Remaining as remaining
+pub use Rattle.std.specs.Fmt as fmt
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, get_or, length, replicate, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub from native.List use replicate, set
+pub from Rattle.fixedbitset.specs.Numbers use numbers
+
+-- Whether a number is in the set. One that there is no room for never is.
+abbrev pub has : List Bool → ℕ → Bool
+has bits i = get_or bits i false
+
+abbrev pub ones : List Bool → List ℕ
+ones bits = numbers (has bits) 0 (length bits)
+
+abbrev pub zeroes : List Bool → List ℕ
+zeroes bits = numbers (λ i. not (has bits i)) 0 (length bits)
+
+-- The numbers in the set from `start` to before `end`.
+abbrev pub ones_between : List Bool → (start end : ℕ) → List ℕ
+ones_between bits start end = numbers (has bits) start (end - start)
+
+-- Those of a list that pass.
+abbrev pub those : (passes : ℕ → Bool) → List ℕ → List ℕ
+those _ [] = []
+those passes (x ∷ rest) = cond (passes x) [ x ] [] ++ those passes rest
+
+abbrev pub is : Bool → Bool → Bool
+is b true = b
+is b false = not b
+
+abbrev pub first : List ℕ → Option ℕ
+first [] = none
+first (x ∷ _) = some x
+
+abbrev pub last : List ℕ → Option ℕ
+last [] = none
+last (x ∷ []) = some x
+last (_ ∷ y ∷ rest) = last (y ∷ rest)
+
+-- ---- One set
+
+-- With room for at least the numbers below `len`.
+abbrev pub grown : (len : ℕ) → List Bool → List Bool
+grown len bits = bits ++ replicate (len - length bits) false
+
+-- With room for it too.
+abbrev pub added : List Bool → ℕ → List Bool
+added bits i = set (grown (i + 1) bits) i true
+
+abbrev pub added_all : List Bool → List ℕ → List Bool
+added_all bits [] = bits
+added_all bits (i ∷ rest) = added_all (added bits i) rest
+
+-- The bits from `start` to before `end` are changed, and no others.
+abbrev pub changed : (change : Bool → Bool) (start end : ℕ) → List Bool → List Bool
+changed change start end bits =
+    take start bits ++ map change (take (end - start) (drop start bits)) ++ drop end bits
+
+abbrev pub to_true : Bool → Bool
+to_true _ = true
+
+abbrev pub to_false : Bool → Bool
+to_false _ = false
+
+-- ---- Two sets
+
+-- Whether a number passes, by whether each set has it.
+abbrev pub joined : (on_bits : Bool → Bool → Bool) → List Bool → List Bool → ℕ → Bool
+joined on_bits xs ys i = on_bits (has xs i) (has ys i)
+
+-- As long as the longer one.
+abbrev pub union : List Bool → List Bool → List Bool
+union [] ys = ys
+union (x ∷ xs) [] = x ∷ xs
+union (x ∷ xs) (y ∷ ys) = (x || y) ∷ union xs ys
+
+abbrev pub symmetric_difference : List Bool → List Bool → List Bool
+symmetric_difference [] ys = ys
+symmetric_difference (x ∷ xs) [] = x ∷ xs
+symmetric_difference (x ∷ xs) (y ∷ ys) = cond y (not x) x ∷ symmetric_difference xs ys
+
+-- As long as the first one.
+abbrev pub intersection : List Bool → List Bool → List Bool
+intersection [] _ = []
+intersection (_ ∷ xs) [] = false ∷ intersection xs []
+intersection (x ∷ xs) (y ∷ ys) = (x && y) ∷ intersection xs ys
+
+abbrev pub difference : List Bool → List Bool → List Bool
+difference [] _ = []
+difference (x ∷ xs) [] = x ∷ xs
+difference (x ∷ xs) (y ∷ ys) = (x && not y) ∷ difference xs ys
+
+-- As long as the shorter one.
+abbrev pub common : List Bool → List Bool → List Bool
+common [] _ = []
+common (_ ∷ _) [] = []
+common (x ∷ xs) (y ∷ ys) = (x && y) ∷ common xs ys
+
+-- ---- Comparing, hashing and showing
+
+-- `==` of two `bool`s.
+abbrev pub same : Bool → Bool → Bool
+same x y = cmp.is_eq (cmp.bool_cmp x y)
+
+-- The shorter one comes first. Two that are as long compare by their words, from the first on.
+abbrev pub order : List Bool → List Bool → cmp.Ordering
+order xs ys =
+    cmp.and_then
+      (cmp.nat_cmp (length xs) (length ys))
+      (cmp.list_cmp cmp.nat_cmp (words.words_of xs) (words.words_of ys))
+
+-- The length, and then the slice of the words.
+abbrev pub hashed : List Bool → hash.State → hash.State
+hashed bits state = hash.slice false (hash.unsigned 8) (words.words_of bits) (hash.unsigned 8 (length bits) state)
+
+-- In ASCII, with the bit of 0 first.
+abbrev pub digits : List Bool → List ℕ
+digits bits = map (λ b. cond b 49 48) bits
+
+-- ---- What an iterator gave
+
+-- All its items, or the first `most` of them, if there are as many.
+abbrev pub UpTo {ℓ} : {S A : Type 0} (steps : iter.Steps {ℓ} S A) (start : S) (most : ℕ) → List A → Type ℓ
+UpTo {S = S} steps start most items =
+    ((length items ≡ most) × (after : S) × iter.Yields steps start items after)
+    ⊎ (length items ≤ most × iter.Drains steps start items)

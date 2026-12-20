@@ -1,0 +1,201 @@
+// Copyright 2026 The fixedbitset-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Iterators over the numbers of two sets, which build no third set.
+
+use crate::{FixedBitSet, Ones};
+use std::iter::FusedIterator;
+use std::marker::Model;
+
+/// Those of some numbers that are in `other`, or those that aren't.
+#[derive(Drop)]
+struct Among<'a, const IN: bool> {
+    numbers: Ones<'a>,
+    other: &'a FixedBitSet,
+}
+
+impl<'a, const IN: bool> Among<'a, IN> {
+    #[inline]
+    fn next(&mut self) -> Option<usize>
+        ensures same { self.new.other ≡ self.old.other }
+        ensures first {
+            specs.iter.YieldsFirst
+              (specs.those (λ i. specs.is (specs.has self.old.other.now i) IN) self.old.numbers)
+              result
+              (specs.those (λ i. specs.is (specs.has self.old.other.now i) IN) self.new.numbers)
+        }
+    {
+        while let Some(number) = self.numbers.next() {
+            if self.other.contains(number) == IN {
+                return Some(number);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn next_back(&mut self) -> Option<usize>
+        ensures same { self.new.other ≡ self.old.other }
+        ensures last {
+            specs.iter.YieldsLast
+              (specs.those (λ i. specs.is (specs.has self.old.other.now i) IN) self.old.numbers)
+              result
+              (specs.those (λ i. specs.is (specs.has self.old.other.now i) IN) self.new.numbers)
+        }
+    {
+        while let Some(number) = self.numbers.next_back() {
+            if self.other.contains(number) == IN {
+                return Some(number);
+            }
+        }
+        None
+    }
+}
+
+/// The numbers that are in both sets, in rising order from the front.
+pub struct Intersection<'a> {
+    among: Among<'a, true>,
+}
+
+impl<'a> Model for Intersection<'a> {
+    ghost Value = { List ℕ };
+    ghost Intersection = { λ among. specs.those (λ i. specs.is (specs.has among.other.now i) true) among.numbers };
+}
+
+/// The numbers of the first set that aren't in the other, in rising order from the front.
+pub struct Difference<'a> {
+    among: Among<'a, false>,
+}
+
+impl<'a> Model for Difference<'a> {
+    ghost Value = { List ℕ };
+    ghost Difference = { λ among. specs.those (λ i. specs.is (specs.has among.other.now i) false) among.numbers };
+}
+
+/// The numbers that are in just one of two sets: first those of the first set, then those of the other.
+pub struct SymmetricDifference<'a> {
+    ours: Difference<'a>,
+    theirs: Difference<'a>,
+}
+
+impl<'a> Model for SymmetricDifference<'a> {
+    ghost Value = { List ℕ };
+    ghost SymmetricDifference = { λ ours theirs. ours ++ theirs };
+}
+
+/// The numbers that are in either set: first those of the first set, then those that only the other has.
+pub struct Union<'a> {
+    ours: Ones<'a>,
+    theirs: Difference<'a>,
+}
+
+impl<'a> Model for Union<'a> {
+    ghost Value = { List ℕ };
+    ghost Union = { λ ours theirs. ours ++ theirs };
+}
+
+macro_rules! one_part {
+    ($($name:ident)*) => {$(
+        impl<'a> Drop for $name<'a> {
+            fn drop(&mut self);
+        }
+
+        impl<'a> Iterator for $name<'a> {
+            type Item = usize;
+
+            ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+            ghost remaining = { specs.remaining.from_first λ it. it };
+
+            #[inline]
+            fn next(&mut self) -> Option<usize> {
+                self.among.next()
+            }
+        }
+
+        impl<'a> DoubleEndedIterator for $name<'a> {
+            ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+            ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+            #[inline]
+            fn next_back(&mut self) -> Option<usize> {
+                self.among.next_back()
+            }
+        }
+
+        impl<'a> FusedIterator for $name<'a> {}
+    )*};
+}
+
+one_part!(Intersection Difference);
+
+macro_rules! two_parts {
+    ($($name:ident)*) => {$(
+        impl<'a> Drop for $name<'a> {
+            fn drop(&mut self);
+        }
+
+        impl<'a> Iterator for $name<'a> {
+            type Item = usize;
+
+            ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+            ghost remaining = { specs.remaining.from_first λ it. it };
+
+            #[inline]
+            fn next(&mut self) -> Option<usize> {
+                match self.ours.next() {
+                    Some(number) => Some(number),
+                    None => self.theirs.next(),
+                }
+            }
+        }
+
+        impl<'a> DoubleEndedIterator for $name<'a> {
+            ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+            ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+            #[inline]
+            fn next_back(&mut self) -> Option<usize> {
+                match self.theirs.next_back() {
+                    Some(number) => Some(number),
+                    None => self.ours.next_back(),
+                }
+            }
+        }
+
+        impl<'a> FusedIterator for $name<'a> {}
+    )*};
+}
+
+two_parts!(SymmetricDifference Union);
+
+impl FixedBitSet {
+    /// The numbers that are in both sets.
+    pub fn intersection<'a>(&'a self, other: &'a FixedBitSet) -> Intersection<'a>
+        ensures { result ≡ specs.ones (specs.intersection self.now other.now) }
+    {
+        Intersection { among: Among { numbers: self.ones(), other } }
+    }
+
+    /// The numbers that this set has and `other` hasn't.
+    pub fn difference<'a>(&'a self, other: &'a FixedBitSet) -> Difference<'a>
+        ensures { result ≡ specs.ones (specs.difference self.now other.now) }
+    {
+        Difference { among: Among { numbers: self.ones(), other } }
+    }
+
+    /// The numbers that just one of the sets has: first those of this one, then those of `other`.
+    pub fn symmetric_difference<'a>(&'a self, other: &'a FixedBitSet) -> SymmetricDifference<'a>
+        ensures {
+            result ≡ specs.ones (specs.difference self.now other.now) ++ specs.ones (specs.difference other.now self.now)
+        }
+    {
+        SymmetricDifference { ours: self.difference(other), theirs: other.difference(self) }
+    }
+
+    /// The numbers that either set has: first those of this one, then those that only `other` has.
+    pub fn union<'a>(&'a self, other: &'a FixedBitSet) -> Union<'a>
+        ensures { result ≡ specs.ones self.now ++ specs.ones (specs.difference other.now self.now) }
+    {
+        Union { ours: self.ones(), theirs: other.difference(self) }
+    }
+}

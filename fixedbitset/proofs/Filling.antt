@@ -1,0 +1,199 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of making a set from what an iterator gives.
+from RattleGenerated.Prelude use ThisTarget
+mod Filling {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.core.specs.Lemmas.Traits.Iterator use then_drains, yields_one_more
+from Rattle.core.specs.Traits.Clone use Appends, Equal, or_itself
+from Rattle.core.specs.Traits.Iterator use Yields
+use Rattle.fixedbitset.crate.needs {𝓁} as needs
+from Rattle.fixedbitset.crate.proofs.Words use Kept, is_of, past_of
+from Rattle.fixedbitset.specs use added, added_all, has
+from Rattle.fixedbitset.specs.Lemmas.Bits use beyond, bit_beyond, bit_set, bits_length, got, table_has
+from Rattle.fixedbitset.specs.Words use bit, bits_of, needed
+from native.Bits use test_bit, test_bit-bit_and
+from native.Bool use eqb, leb
+from native.List use
+    get_or, length, length-append, length-replicate, length-set, replicate, set, take, take_of_length-le
+from std.Bool use Bool, cond, false, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Zeros after the words, and the last word cut
+
+more_words : {given new : List ℕ} {count : ℕ} → length given ≤ count
+    → Appends (or_itself Equal) (take count given) (replicate (count - length given) 0) new
+    → new ≡ given ++ replicate (count - length given) 0
+more_words {given = given} {count = count} fits (copies, same, is) =
+    is
+    ∙ ap (λ front. front ++ copies) (take_of_length-le given fits)
+    ∙ ap (λ back. given ++ back) (equal_copies (replicate (count - length given) 0) copies same)
+
+zero_word : (n j : ℕ) → ◌≡◌ {A = ℕ} (get_or (replicate n 0) j 0) 0
+unfolding replicate
+zero_word zero _ = refl
+zero_word (suc _) zero = refl
+zero_word (suc n) (suc j) = zero_word n j
+
+same_word : (given : List ℕ) (n j : ℕ) → ◌≡◌ {A = ℕ} (get_or (given ++ replicate n 0) j 0) (get_or given j 0)
+same_word [] n j = zero_word n j
+same_word (_ ∷ _) _ zero = refl
+same_word (_ ∷ rest) n (suc j) = same_word rest n j
+
+padded : {given new : List ℕ} {count : ℕ} → length given ≤ count → new ≡ given ++ replicate (count - length given) 0
+    → (length new ≡ count) × ((i : ℕ) → bit new i ≡ bit given i)
+padded {given = given} {count = count} fits is =
+    (ap length is ∙ length-append given (replicate (count - length given) 0)
+        ∙ (let zeros = length-replicate {A = ℕ} (count - length given) 0 in omega only (zeros, fits)),
+      λ i. ap (λ it. bit it i) is ∙ ap (λ w. test_bit w (i % 64)) (same_word given (count - length given) (i / 64)))
+
+in_bits : (given : List ℕ) (len i : ℕ) → i < len → has (bits_of given len) i ≡ bit given i
+unfolding bits_of
+in_bits given len i below = table_has len (bit given) false i below
+
+whole_kept : {given new : List ℕ} (len : ℕ) → length new ≡ needed len
+    → ((i : ℕ) → i < len → bit new i ≡ bit given i) → ((i : ℕ) → len ≤ i → bit new i ≡ false)
+    → Kept new len (bits_of given len)
+whole_kept {given = given} len size same none =
+    (size, bits_length given len, λ i.
+      let cases : (i < len) ⊎ (len ≤ i) = omega in
+      elim cases [
+        | inl below ↦ same i below ∙ sym (in_bits given len i below)
+        | inr past ↦ none i past ∙ sym (beyond (bits_of given len) i (omega only (past, bits_length given len)))
+      ])
+
+-- The words end where the set does.
+even_end : {given new : List ℕ} (len : ℕ) → len % 64 ≡ 0 → length new ≡ needed len
+    → ((i : ℕ) → bit new i ≡ bit given i) → Kept new len (bits_of given len)
+even_end {new = new} len even size same =
+    whole_kept len size (λ i _. same i) λ i past. bit_beyond new i (omega only (past, even, size))
+
+-- The last word has bits past the end, and loses them.
+cut_end : {given old new : List ℕ} (len w mask : ℕ) → (len % 64 ≡ 0 → ⊥) → length old ≡ needed len
+    → ((i : ℕ) → bit old i ≡ bit given i)
+    → get_or old (len / 64) 0 ≡ w
+    → ((k : ℕ) → k < 64 → test_bit mask k ≡ leb k ((len - 1) % 64))
+    → new ≡ set old (len / 64) (bit_and w mask)
+    → Kept new len (bits_of given len)
+cut_end {given = given} {old = old} {new = new} len w mask odd size same is_w masks is =
+    let at = len / 64 in
+    let here : at < length old = omega only (size, odd) in
+    let long : length new ≡ needed len = ap length is ∙ length-set old at (bit_and w mask) ∙ size in
+    let each : (i : ℕ) → bit new i ≡ cond (eqb (i / 64) at) (test_bit w (i % 64) && leb (i % 64) ((len - 1) % 64)) (bit old i) =
+            λ i.
+              let small : i % 64 < 64 = omega in
+              ap (λ it. bit it i) is
+              ∙ bit_set old at (bit_and w mask) i here
+              ∙ ap (λ b. cond (eqb (i / 64) at) b (bit old i))
+                  (test_bit-bit_and w mask (i % 64) ∙ ap (λ b. test_bit w (i % 64) && b) (masks (i % 64) small)) in
+    whole_kept len long
+      (λ i below.
+        let word : i / 64 ≡ at → bit old i ≡ test_bit w (i % 64) =
+                λ there. ap (λ j. test_bit (get_or old j 0) (i % 64)) there ∙ ap (λ v. test_bit v (i % 64)) is_w in
+        grind only (each i, word, below, same i, odd))
+      (λ i past.
+        let cases : (i / 64 ≡ at) ⊎ (needed len ≤ i / 64) = omega only (past) in
+        elim cases [
+          | inl last ↦ grind only (each i, last, past, odd)
+          | inr out ↦ bit_beyond new i (omega only (out, long))
+        ])
+
+pub filling-impl-FixedBitSet-of_words-invariant_of-result : needs.filling-impl-FixedBitSet-of_words-invariant_of-result-goal
+filling-impl-FixedBitSet-of_words-invariant_of-result known =
+    let len = known.args.bits in
+    let count = known.words_for.ensures.value in
+    let full = padded (omega only (known.requires, count))
+            (more_words (omega only (known.requires, count)) known.resize.ensures.value) in
+    let size : length known.borrow-resize.new ≡ needed len = full.0 ∙ count in
+    let kept : Kept known.if-bits-ne0.words len (bits_of known.args.words len) = elim known.if-bits-ne0.branch [
+      | inl way ↦
+          let old = way.deref_mut.result.old in
+          let same_old = way.deref_mut.ensures.before in
+          let here : len / 64 < length old = omega only (ap length same_old, size, way.if-bits-ne0.is) in
+          let word = got {words = old} here way.element-value.is in
+          cut_end len way.element-value.value way.mask_to.result way.if-bits-ne0.is size full.1
+            (ap (λ it. get_or it (len / 64) 0) (sym same_old) ∙ word) way.mask_to.ensures.value
+            (way.words-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ it. set it (len / 64) (bit_and way.element-value.value way.mask_to.result)) same_old)
+      | inr way ↦
+          even_end len way.if-bits-ne0.is (ap length way.words-is ∙ size)
+            (λ i. ap (λ it. bit it i) way.words-is ∙ full.1 i)
+    ] in
+    record { sized = kept.0; past = past_of kept; }
+
+pub filling-impl-FixedBitSet-of_words-returns : needs.filling-impl-FixedBitSet-of_words-returns-goal
+filling-impl-FixedBitSet-of_words-returns known =
+    let len = known.args.bits in
+    let count = known.words_for.ensures.value in
+    let full = padded (omega only (known.requires, count))
+            (more_words (omega only (known.requires, count)) known.resize.ensures.value) in
+    let size : length known.borrow-resize.new ≡ needed len = full.0 ∙ count in
+    let kept : Kept known.if-bits-ne0.words len (bits_of known.args.words len) = elim known.if-bits-ne0.branch [
+      | inl way ↦
+          let old = way.deref_mut.result.old in
+          let same_old = way.deref_mut.ensures.before in
+          let here : len / 64 < length old = omega only (ap length same_old, size, way.if-bits-ne0.is) in
+          let word = got {words = old} here way.element-value.is in
+          cut_end len way.element-value.value way.mask_to.result way.if-bits-ne0.is size full.1
+            (ap (λ it. get_or it (len / 64) 0) (sym same_old) ∙ word) way.mask_to.ensures.value
+            (way.words-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ it. set it (len / 64) (bit_and way.element-value.value way.mask_to.result)) same_old)
+      | inr way ↦
+          even_end len way.if-bits-ne0.is (ap length way.words-is ∙ size)
+            (λ i. ap (λ it. bit it i) way.words-is ∙ full.1 i)
+    ] in
+    is_of kept
+
+-- ---- Some of the words
+
+pub filling-some_of-loop-some-preserved : needs.filling-some_of-loop-some-preserved-goal
+filling-some_of-loop-some-preserved g known =
+    let it = known.loop-some in
+    let (_, gave) = it.invariant in
+    let x = known.in-Some.field-0 in
+    let gives = g.I-Iterator.next_gives in
+    let step = subst (λ result. gives it.items result known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    let is = known.push.ensures.value in
+    (omega only
+        (ap length is, length-append it.some [ x ], known.loop-some-test.is, known.len.ensures.value),
+      subst (λ some. Yields gives known.args.items some known.borrow-next.new) (sym is)
+        (yields_one_more gives known.args.items it.some gave step))
+
+pub filling-some_of-returns-in-None-clause-all : needs.filling-some_of-returns-in-None-clause-all-goal
+filling-some_of-returns-in-None-clause-all g known =
+    let it = known.loop-some in
+    let (fits, gave) = it.invariant in
+    let gives = g.I-Iterator.next_gives in
+    let step = subst (λ result. gives it.items result known.borrow-next.new) known.in-None.is known.next.ensures.value in
+    inr (fits, then_drains gives known.args.items it.some gave step)
+
+-- ---- Adding numbers
+
+add_last : (bits : List Bool) (xs : List ℕ) (x : ℕ) → added_all bits (xs ++ [ x ]) ≡ added (added_all bits xs) x
+add_last _ [] _ = refl
+add_last bits (y ∷ xs) x = add_last (added bits y) xs x
+
+pub filling-impl-FixedBitSet-add_all-loop-numbers-preserved :
+    needs.filling-impl-FixedBitSet-add_all-loop-numbers-preserved-goal
+filling-impl-FixedBitSet-add_all-loop-numbers-preserved g known =
+    let it = known.loop-numbers in
+    let (so_far, gave, is) = it.invariant in
+    let x = known.in-Some.field-0 in
+    let gives = g.I-Iterator.next_gives in
+    let step = subst (λ result. gives it.numbers result known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    (so_far ++ [ x ], yields_one_more gives known.args.numbers so_far gave step,
+      known.grow_and_insert.ensures.value ∙ ap (λ bits. added bits x) is ∙ sym (add_last known.args.self.old so_far x))
+
+pub filling-impl-FixedBitSet-add_all-returns : needs.filling-impl-FixedBitSet-add_all-returns-goal
+filling-impl-FixedBitSet-add_all-returns g known =
+    let it = known.loop-numbers in
+    let (so_far, gave, is) = it.invariant in
+    let gives = g.I-Iterator.next_gives in
+    let step = subst (λ result. gives it.numbers result known.borrow-next.new) known.in-None.is known.next.ensures.value in
+    (so_far, then_drains gives known.args.numbers so_far gave step, known.end-self ∙ is)

@@ -1,0 +1,354 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What is left of some words, as the iterators go over them.
+mod Spans where
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.fixedbitset.specs.Lemmas.Bits use bit_beyond
+from Rattle.fixedbitset.crate.proofs.Numbers use numbers_append, numbers_none, numbers_same, picks_first, picks_last
+from Rattle.fixedbitset.specs use has, zeroes
+from Rattle.fixedbitset.specs.Numbers use numbers
+from Rattle.fixedbitset.specs.Spans use Took, left, missing, pending, zeroes_left
+from Rattle.fixedbitset.specs.Words use bit
+from native.Bits use bit_not_of_lt, test_bit, test_bit-bit_not, zero-test_bit
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+is_left : (words : List ℕ) (front from back to : ℕ)
+    → left words front from back to ≡ numbers (pending words front from back to) (64 * from) (64 * (suc to - from))
+unfolding left
+is_left words front from back to = refl
+
+-- ---- Which bit it is
+
+in_first : (words : List ℕ) (front from back to i : ℕ) → 64 * from ≤ i → i < 64 * from + 64
+    → pending words front from back to i ≡ test_bit front (i % 64)
+in_first words front from back to i low high =
+    let same : eqb (i / 64) from ≡ true = grind only (low, high) in
+    ap (λ c. cond c (test_bit front (i % 64)) (cond (eqb (i / 64) to) (test_bit back (i % 64)) (bit words i))) same
+
+in_last : (words : List ℕ) (front from back to i : ℕ) → from < to → 64 * to ≤ i → i < 64 * to + 64
+    → pending words front from back to i ≡ test_bit back (i % 64)
+in_last words front from back to i apart low high =
+    let other : eqb (i / 64) from ≡ false = grind only (low, apart) in
+    let same : eqb (i / 64) to ≡ true = grind only (low, high) in
+    ap (λ c. cond c (test_bit front (i % 64)) (cond (eqb (i / 64) to) (test_bit back (i % 64)) (bit words i))) other
+    ∙ ap (λ c. cond c (test_bit back (i % 64)) (bit words i)) same
+
+between : (words : List ℕ) (front from back to i : ℕ) → 64 * from + 64 ≤ i → i < 64 * to
+    → pending words front from back to i ≡ bit words i
+between words front from back to i low high =
+    let other : eqb (i / 64) from ≡ false = grind only (low) in
+    let another : eqb (i / 64) to ≡ false = grind only (high) in
+    ap (λ c. cond c (test_bit front (i % 64)) (cond (eqb (i / 64) to) (test_bit back (i % 64)) (bit words i))) other
+    ∙ ap (λ c. cond c (test_bit back (i % 64)) (bit words i)) another
+
+-- ---- One bit is taken
+
+took_first : (words : List ℕ) (front front' from back to place : ℕ) → Took place front front' → (i : ℕ)
+    → pending words front' from back to i
+      ≡ (pending words front from back to i && not (eqb i (64 * from + place)))
+took_first words front front' from back to place (small, _, rest) i =
+    let here = rest (i % 64) in
+    let cases : (i / 64 ≡ from) ⊎ ((i / 64 < from) ⊎ (from < i / 64)) = omega in
+    let same : eqb (i / 64) from ≡ true → eqb i (64 * from + place) ≡ eqb (i % 64) place = λ it. grind only (it, small) in
+    grind only (here, same, small)
+
+took_last : (words : List ℕ) (front from back back' to place : ℕ) → from < to → Took place back back' → (i : ℕ)
+    → pending words front from back' to i
+      ≡ (pending words front from back to i && not (eqb i (64 * to + place)))
+took_last words front from back back' to place apart (small, _, rest) i =
+    let here = rest (i % 64) in
+    let same : eqb (i / 64) to ≡ true → eqb i (64 * to + place) ≡ eqb (i % 64) place = λ it. grind only (it, small) in
+    grind only (here, same, small, apart)
+
+pub first_of_front : (words : List ℕ) (front front' from back to place : ℕ) → from < to
+    → Took place front front' → ((i : ℕ) → i < place → test_bit front i ≡ false)
+    → left words front from back to ≡ (64 * from + place) ∷ left words front' from back to
+first_of_front words front front' from back to place apart took lowest =
+    let at = 64 * from + place in
+    is_left words front from back to
+    ∙ picks_first (pending words front from back to) (pending words front' from back to) (64 * from)
+        (64 * (suc to - from)) at omega (omega only (took.0, apart))
+        (in_first words front from back to at omega (omega only (took.0))
+          ∙ ap (test_bit front) (let same : at % 64 ≡ place = omega only (took.0) in same) ∙ took.1)
+        (λ i low high.
+          in_first words front from back to i low (omega only (high, took.0)) ∙ lowest (i % 64) (omega only (low, high, took.0)))
+        (took_first words front front' from back to place took)
+    ∙ ap (λ more. at ∷ more) (sym (is_left words front' from back to))
+
+-- Nothing is set in a word that is 0.
+empty_first : (words : List ℕ) (from back to i : ℕ) → 64 * from ≤ i → i < 64 * from + 64
+    → pending words 0 from back to i ≡ false
+empty_first words from back to i low high = in_first words 0 from back to i low high ∙ zero-test_bit (i % 64)
+
+empty_last : (words : List ℕ) (front from to i : ℕ) → from < to → 64 * to ≤ i → i < 64 * to + 64
+    → pending words front from 0 to i ≡ false
+empty_last words front from to i apart low high = in_last words front from 0 to i apart low high ∙ zero-test_bit (i % 64)
+
+pub first_of_back : (words : List ℕ) (from back back' to place : ℕ) → suc from ≡ to
+    → Took place back back' → ((i : ℕ) → i < place → test_bit back i ≡ false)
+    → left words 0 from back to ≡ (64 * to + place) ∷ left words 0 from back' to
+first_of_back words from back back' to place next took lowest =
+    let at = 64 * to + place in
+    let apart : from < to = omega only (next) in
+    is_left words 0 from back to
+    ∙ picks_first (pending words 0 from back to) (pending words 0 from back' to) (64 * from)
+        (64 * (suc to - from)) at (omega only (next)) (omega only (took.0, next))
+        (in_last words 0 from back to at apart omega (omega only (took.0))
+          ∙ ap (test_bit back) (let same : at % 64 ≡ place = omega only (took.0) in same) ∙ took.1)
+        (λ i low high.
+          let cases : (i < 64 * from + 64) ⊎ (64 * to ≤ i) = omega only (next) in
+          elim cases [
+            | inl early ↦ empty_first words from back to i low early
+            | inr late ↦
+                in_last words 0 from back to i apart late (omega only (high, took.0))
+                ∙ lowest (i % 64) (omega only (late, high, took.0))
+          ])
+        (took_last words 0 from back back' to place apart took)
+    ∙ ap (λ more. at ∷ more) (sym (is_left words 0 from back' to))
+
+pub last_of_back : (words : List ℕ) (front from back back' to place : ℕ) → from < to
+    → Took place back back' → ((i : ℕ) → place < i → test_bit back i ≡ false)
+    → left words front from back to ≡ left words front from back' to ++ [ 64 * to + place ]
+last_of_back words front from back back' to place apart took highest =
+    let at = 64 * to + place in
+    is_left words front from back to
+    ∙ picks_last (pending words front from back to) (pending words front from back' to) (64 * from)
+        (64 * (suc to - from)) at (omega only (apart)) (omega only (took.0, apart))
+        (in_last words front from back to at apart omega (omega only (took.0))
+          ∙ ap (test_bit back) (let same : at % 64 ≡ place = omega only (took.0) in same) ∙ took.1)
+        (λ i low high.
+          in_last words front from back to i apart (omega only (low)) (omega only (high, apart))
+          ∙ highest (i % 64) (omega only (low, high, took.0, apart)))
+        (took_last words front from back back' to place apart took)
+    ∙ ap (λ more. more ++ [ at ]) (sym (is_left words front from back' to))
+
+pub last_of_front : (words : List ℕ) (front front' from to place : ℕ) → suc from ≡ to
+    → Took place front front' → ((i : ℕ) → place < i → test_bit front i ≡ false)
+    → left words front from 0 to ≡ left words front' from 0 to ++ [ 64 * from + place ]
+last_of_front words front front' from to place next took highest =
+    let at = 64 * from + place in
+    let apart : from < to = omega only (next) in
+    is_left words front from 0 to
+    ∙ picks_last (pending words front from 0 to) (pending words front' from 0 to) (64 * from)
+        (64 * (suc to - from)) at omega (omega only (took.0, next))
+        (in_first words front from 0 to at omega (omega only (took.0))
+          ∙ ap (test_bit front) (let same : at % 64 ≡ place = omega only (took.0) in same) ∙ took.1)
+        (λ i low high.
+          let cases : (i < 64 * from + 64) ⊎ (64 * to ≤ i) = omega only (next) in
+          elim cases [
+            | inl early ↦
+                in_first words front from 0 to i (omega only (low)) early
+                ∙ highest (i % 64) (omega only (low, early, took.0))
+            | inr late ↦ empty_last words front from to i apart late (omega only (high, next))
+          ])
+        (took_first words front front' from 0 to place took)
+    ∙ ap (λ more. more ++ [ at ]) (sym (is_left words front' from 0 to))
+
+-- ---- A word is done
+
+pub nothing_left : (words : List ℕ) (from to : ℕ) → suc from ≡ to → left words 0 from 0 to ≡ []
+nothing_left words from to next =
+    is_left words 0 from 0 to
+    ∙ numbers_none (pending words 0 from 0 to) (64 * from) (64 * (suc to - from)) λ i low high.
+        let cases : (i < 64 * from + 64) ⊎ (64 * to ≤ i) = omega only (next) in
+        elim cases [
+          | inl early ↦ empty_first words from 0 to i low early
+          | inr late ↦ empty_last words 0 from to i (omega only (next)) late (omega only (high, next))
+        ]
+
+pub next_word : (words : List ℕ) (from back to : ℕ) → suc from < to
+    → left words 0 from back to ≡ left words (get_or words (suc from) 0) (suc from) back to
+next_word words from back to more =
+    let f = pending words 0 from back to in
+    let g = pending words (get_or words (suc from) 0) (suc from) back to in
+    let parts : 64 * (suc to - from) ≡ 64 + 64 * (suc to - suc from) = omega only (more) in
+    let here : 64 * from + 64 ≡ 64 * suc from = omega in
+    is_left words 0 from back to
+    ∙ ap (numbers f (64 * from)) parts
+    ∙ numbers_append f (64 * from) 64 (64 * (suc to - suc from))
+    ∙ ap (λ front. front ++ numbers f (64 * from + 64) (64 * (suc to - suc from)))
+        (numbers_none f (64 * from) 64 λ i low high. empty_first words from back to i low high)
+    ∙ ap (λ s. numbers f s (64 * (suc to - suc from))) here
+    ∙ numbers_same f g (64 * suc from) (64 * (suc to - suc from)) (λ i low high.
+        let at : i / 64 ≡ suc from → test_bit (get_or words (suc from) 0) (i % 64) ≡ bit words i =
+                λ is. ap (λ j. test_bit (get_or words j 0) (i % 64)) (sym is) in
+        grind only (at, low, more))
+    ∙ sym (is_left words (get_or words (suc from) 0) (suc from) back to)
+
+pub last_word : (words : List ℕ) (front from to at : ℕ) → from < at → suc at ≡ to
+    → left words front from 0 to ≡ left words front from (get_or words at 0) at
+last_word words front from to at more next =
+    let f = pending words front from 0 to in
+    let g = pending words front from (get_or words at 0) at in
+    let parts : 64 * (suc to - from) ≡ 64 * (suc at - from) + 64 = omega only (more, next) in
+    let here : 64 * from + 64 * (suc at - from) ≡ 64 * to = omega only (more, next) in
+    is_left words front from 0 to
+    ∙ ap (numbers f (64 * from)) parts
+    ∙ numbers_append f (64 * from) (64 * (suc at - from)) 64
+    ∙ ap (λ s. numbers f (64 * from) (64 * (suc at - from)) ++ numbers f s 64) here
+    ∙ ap (λ back. numbers f (64 * from) (64 * (suc at - from)) ++ back)
+        (numbers_none f (64 * to) 64 λ i low high. empty_last words front from to i (omega only (more, next)) low high)
+    ∙ append-nil (numbers f (64 * from) (64 * (suc at - from)))
+    ∙ numbers_same f g (64 * from) (64 * (suc at - from)) (λ i low high.
+        let is_at : i / 64 ≡ at → test_bit (get_or words at 0) (i % 64) ≡ bit words i =
+                λ is. ap (λ j. test_bit (get_or words j 0) (i % 64)) (sym is) in
+        grind only (is_at, low, high, more, next))
+    ∙ sym (is_left words front from (get_or words at 0) at)
+
+-- At the start, when nothing is taken.
+pub all_left : (words : List ℕ) (front to : ℕ) → front ≡ get_or words 0 0 → to ≡ max 1 (length words)
+    → left words front 0 0 to ≡ numbers (bit words) 0 (64 * length words)
+all_left words front to is_front is_to =
+    let f = pending words front 0 0 to in
+    let many = 64 * length words in
+    let parts : 64 * (suc to - 0) ≡ many + (64 * suc to - many) = grind only (is_to) in
+    is_left words front 0 0 to
+    ∙ numbers_same f (bit words) 0 (64 * (suc to - 0)) (λ i low high.
+        let cases : (i < 64) ⊎ ((64 ≤ i × i < 64 * to) ⊎ (64 * to ≤ i)) = omega in
+        elim cases [
+          | inl early ↦
+              in_first words front 0 0 to i low early
+              ∙ ap (λ w. test_bit w (i % 64)) is_front
+              ∙ ap (λ j. test_bit (get_or words j 0) (i % 64)) (let z : 0 ≡ i / 64 = omega only (early) in z)
+          | inr (inl middle) ↦ between words front 0 0 to i middle.0 middle.1
+          | inr (inr late) ↦
+              empty_last words front 0 to i (grind only (is_to)) late (omega only (high))
+              ∙ sym (bit_beyond words i (grind only (late, is_to)))
+        ])
+    ∙ ap (numbers (bit words) 0) parts
+    ∙ numbers_append (bit words) 0 many (64 * suc to - many)
+    ∙ ap (λ back. numbers (bit words) 0 many ++ back)
+        (numbers_none (bit words) (0 + many) (64 * suc to - many) λ i low high. bit_beyond words i (omega only (low)))
+    ∙ append-nil (numbers (bit words) 0 many)
+
+-- ---- The zeros
+
+are_left : (words : List ℕ) (front from len : ℕ)
+    → zeroes_left words front from len ≡ numbers (missing words front from) (64 * from) (len - 64 * from)
+unfolding zeroes_left
+are_left words front from len = refl
+
+missing_here : (words : List ℕ) (front from i : ℕ) → 64 * from ≤ i → i < 64 * from + 64
+    → missing words front from i ≡ test_bit front (i % 64)
+missing_here words front from i low high =
+    let same : eqb (i / 64) from ≡ true = grind only (low, high) in
+    ap (λ c. cond c (test_bit front (i % 64)) (not (bit words i))) same
+
+missing_later : (words : List ℕ) (front from i : ℕ) → 64 * from + 64 ≤ i → missing words front from i ≡ not (bit words i)
+missing_later words front from i low =
+    let other : eqb (i / 64) from ≡ false = grind only (low) in
+    ap (λ c. cond c (test_bit front (i % 64)) (not (bit words i))) other
+
+-- What `!` gives.
+flipped_bit : (w k : ℕ) → w < 2 ^ 64 → k < 64 → test_bit (2 ^ 64 - 1 - w) k ≡ not (test_bit w k)
+flipped_bit w k small inside =
+    ap (λ x. test_bit x k) (sym (bit_not_of_lt 64 w small))
+    ∙ test_bit-bit_not 64 w k
+    ∙ grind only (inside)
+
+-- The whole word at `at`, flipped, shows the zeros of the set there.
+missing_word : (words : List ℕ) (front at i : ℕ) → get_or words at 0 < 2 ^ 64 → front ≡ 2 ^ 64 - 1 - get_or words at 0
+    → 64 * at ≤ i → missing words front at i ≡ not (bit words i)
+missing_word words front at i small is low =
+    let cases : (i < 64 * at + 64) ⊎ (64 * at + 64 ≤ i) = omega in
+    elim cases [
+      | inl here ↦
+          let place : at ≡ i / 64 = omega only (low, here) in
+          missing_here words front at i low here
+          ∙ ap (λ x. test_bit x (i % 64)) is
+          ∙ flipped_bit (get_or words at 0) (i % 64) small omega
+          ∙ ap (λ j. not (test_bit (get_or words j 0) (i % 64))) place
+      | inr later ↦ missing_later words front at i later
+    ]
+
+pub next_zeroes : (words : List ℕ) (front from at len : ℕ) → at ≡ from + 1 → get_or words at 0 < 2 ^ 64
+    → front ≡ 2 ^ 64 - 1 - get_or words at 0
+    → zeroes_left words front at len ≡ zeroes_left words 0 from len
+next_zeroes words front from at len next small is =
+    let f = missing words 0 from in
+    let g = missing words front at in
+    let here = min 64 (len - 64 * from) in
+    let parts : len - 64 * from ≡ here + (len - 64 * at) = grind only (next) in
+    are_left words front at len
+    ∙ sym (are_left words 0 from len
+        ∙ ap (numbers f (64 * from)) parts
+        ∙ numbers_append f (64 * from) here (len - 64 * at)
+        ∙ ap (λ front'. front' ++ numbers f (64 * from + here) (len - 64 * at))
+            (numbers_none f (64 * from) here λ i low high.
+              missing_here words 0 from i low (grind only (high)) ∙ zero-test_bit (i % 64))
+        ∙ rest (len - 64 * at) refl)
+  where
+    rest : (count : ℕ) → len - 64 * at ≡ count
+        → numbers (missing words 0 from) (64 * from + min 64 (len - 64 * from)) count
+          ≡ numbers (missing words front at) (64 * at) count
+    rest zero _ = refl
+    rest (suc count) some =
+        let start : 64 * from + min 64 (len - 64 * from) ≡ 64 * at = grind only (some, next) in
+        ap (λ s. numbers (missing words 0 from) s (suc count)) start
+        ∙ numbers_same (missing words 0 from) (missing words front at) (64 * at) (suc count) λ i low _.
+            missing_later words 0 from i (omega only (low, next)) ∙ sym (missing_word words front at i small is low)
+
+pub no_zeroes : (words : List ℕ) (from len : ℕ) → len ≤ 64 * from + 64 → zeroes_left words 0 from len ≡ []
+no_zeroes words from len last =
+    are_left words 0 from len
+    ∙ numbers_none (missing words 0 from) (64 * from) (len - 64 * from) λ i low high.
+        missing_here words 0 from i low (omega only (low, high, last)) ∙ zero-test_bit (i % 64)
+
+took_missing : (words : List ℕ) (front front' from place : ℕ) → Took place front front' → (i : ℕ)
+    → missing words front' from i ≡ (missing words front from i && not (eqb i (64 * from + place)))
+took_missing words front front' from place (small, _, rest) i =
+    let here = rest (i % 64) in
+    let same : eqb (i / 64) from ≡ true → eqb i (64 * from + place) ≡ eqb (i % 64) place = λ it. grind only (it, small) in
+    grind only (here, same, small)
+
+pub first_zero : (words : List ℕ) (front front' from place len : ℕ) → 64 * from + place < len
+    → Took place front front' → ((i : ℕ) → i < place → test_bit front i ≡ false)
+    → zeroes_left words front from len ≡ (64 * from + place) ∷ zeroes_left words front' from len
+first_zero words front front' from place len inside took lowest =
+    let at = 64 * from + place in
+    are_left words front from len
+    ∙ picks_first (missing words front from) (missing words front' from) (64 * from) (len - 64 * from) at omega
+        (omega only (inside))
+        (missing_here words front from at omega (omega only (took.0))
+          ∙ ap (test_bit front) (let same : at % 64 ≡ place = omega only (took.0) in same) ∙ took.1)
+        (λ i low high.
+          missing_here words front from i low (omega only (high, took.0))
+          ∙ lowest (i % 64) (omega only (low, high, took.0)))
+        (took_missing words front front' from place took)
+    ∙ ap (λ more. at ∷ more) (sym (are_left words front' from len))
+
+-- The lowest that is left is past the end.
+pub zeroes_past : (words : List ℕ) (front front' from place len : ℕ) → len ≤ 64 * from + place
+    → Took place front front' → ((i : ℕ) → i < place → test_bit front i ≡ false)
+    → (zeroes_left words front from len ≡ []) × (zeroes_left words front' from len ≡ [])
+zeroes_past words front front' from place len past took lowest =
+    let before : (i : ℕ) → 64 * from ≤ i → i < 64 * from + (len - 64 * from) → missing words front from i ≡ false =
+            λ i low high.
+              missing_here words front from i low (omega only (low, high, past, took.0))
+              ∙ lowest (i % 64) (omega only (low, high, past, took.0)) in
+    (are_left words front from len ∙ numbers_none (missing words front from) (64 * from) (len - 64 * from) before,
+      are_left words front' from len
+      ∙ numbers_none (missing words front' from) (64 * from) (len - 64 * from) λ i low high.
+          grind only (took_missing words front front' from place took i, before i low high))
+
+pub all_zeroes : (words : List ℕ) (front len : ℕ) (bits : List Bool) → length bits ≡ len
+    → ((i : ℕ) → bit words i ≡ has bits i)
+    → (len ≡ 0) ⊎ (get_or words 0 0 < 2 ^ 64 × front ≡ 2 ^ 64 - 1 - get_or words 0 0)
+    → zeroes_left words front 0 len ≡ zeroes bits
+all_zeroes words front len bits size each (inl none) =
+    are_left words front 0 len
+    ∙ ap (λ n. numbers (missing words front 0) (64 * 0) (n - 64 * 0)) none
+    ∙ sym (ap (numbers (λ i. not (has bits i)) 0) (size ∙ none))
+all_zeroes words front len bits size each (inr is) =
+    are_left words front 0 len
+    ∙ ap (numbers (missing words front 0) 0) (let whole : len - 64 * 0 ≡ len = omega in whole)
+    ∙ numbers_same (missing words front 0) (λ i. not (has bits i)) 0 len (λ i low _.
+        missing_word words front 0 i is.0 is.1 low ∙ ap not (each i))
+    ∙ ap (numbers (λ i. not (has bits i)) 0) (sym size)

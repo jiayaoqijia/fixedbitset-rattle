@@ -1,0 +1,324 @@
+// Copyright 2026 The fixedbitset-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The loops over words. They do 64 bits at a time, and their contracts speak of single bits.
+
+ghost { from native.Bits use test_bit };
+
+/// How many bits a word has.
+pub(crate) const BITS: usize = 64;
+
+/// What a set operation does to two words: the same to each pair of bits.
+pub(crate) trait Join {
+    ghost on_bits: { Bool → Bool → Bool };
+    ghost of_none: { on_bits false false ≡ false };
+
+    fn join(a: usize, b: usize) -> usize
+        ensures { (i : ℕ) → test_bit result i ≡ on_bits (test_bit a i) (test_bit b i) };
+}
+
+pub(crate) struct Either;
+pub(crate) struct Both;
+pub(crate) struct Without;
+pub(crate) struct OneOf;
+
+impl Join for Either {
+    ghost on_bits = { λ x y. x || y };
+    ghost of_none = { refl };
+
+    #[inline]
+    fn join(a: usize, b: usize) -> usize {
+        a | b
+    }
+}
+
+impl Join for Both {
+    ghost on_bits = { λ x y. x && y };
+    ghost of_none = { refl };
+
+    #[inline]
+    fn join(a: usize, b: usize) -> usize {
+        a & b
+    }
+}
+
+impl Join for Without {
+    ghost on_bits = { λ x y. x && not y };
+    ghost of_none = { refl };
+
+    #[inline]
+    fn join(a: usize, b: usize) -> usize {
+        a & !b
+    }
+}
+
+impl Join for OneOf {
+    ghost on_bits = { λ x y. cond y (not x) x };
+    ghost of_none = { refl };
+
+    #[inline]
+    fn join(a: usize, b: usize) -> usize {
+        a ^ b
+    }
+}
+
+/// Joins each word with the one of `other` at the same place, as far as both go.
+pub(crate) fn join_with<J: Join>(words: &mut [usize], other: &[usize])
+    ensures {
+        specs.words.Joined J-Join.on_bits (min (length words.old) (length other.now)) words.old other.now words.new
+    }
+{
+    let n = words.len().min(other.len());
+    let mut i = 0;
+    while i < n {
+        words[i] = J::join(words[i], other[i]);
+        i += 1;
+    }
+}
+
+/// Clears all bits of the words from `start` on.
+pub(crate) fn clear_from(words: &mut [usize], start: usize)
+    ensures {
+        (length words.new ≡ length words.old)
+        × ((i : ℕ) → specs.words.bit words.new i ≡ (ltb i (64 * start) && specs.words.bit words.old i))
+    }
+{
+    let mut i = start;
+    while i < words.len() {
+        words[i] = 0;
+        i += 1;
+    }
+}
+
+/// How many bits would be set after `join_with`, as far as both go. The sum can't overflow if they are those of sets.
+pub(crate) fn count_joined<J: Join>(words: &[usize], other: &[usize]) -> usize
+    ensures {
+        let n = min (length words.now) (length other.now) in
+        result ≡ length (specs.numbers (specs.words.both J-Join.on_bits words.now other.now) 0 (64 * n)) % 2 ^ 64
+    }
+{
+    let n = words.len().min(other.len());
+    let mut sum: usize = 0;
+    let mut i = 0;
+    while i < n {
+        sum = sum.wrapping_add((J::join(words[i], other[i]) as u64).count_ones() as usize);
+        i += 1;
+    }
+    sum
+}
+
+/// How many words are read before one looks whether a bit was set in any of them.
+const STEP: usize = 8;
+
+/// Whether no bit would be set after `join_with` in the `count` words from `start` on.
+#[inline]
+fn is_none_joined_in<J: Join>(words: &[usize], other: &[usize], start: usize, count: usize) -> bool
+    requires { start + count ≤ length words.now × start + count ≤ length other.now }
+    ensures {
+        let bits = specs.words.both J-Join.on_bits words.now other.now in
+        result ≡ eqb (length (specs.numbers bits (64 * start) (64 * count))) 0
+    }
+{
+    let mut any = 0;
+    let mut i = 0;
+    while i < count {
+        any |= J::join(words[start + i], other[start + i]);
+        i += 1;
+    }
+    any == 0
+}
+
+/// Whether no bit would be set after `join_with`, as far as both go.
+pub(crate) fn is_none_joined<J: Join>(words: &[usize], other: &[usize]) -> bool
+    ensures {
+        let n = min (length words.now) (length other.now) in
+        result ≡ eqb (length (specs.numbers (specs.words.both J-Join.on_bits words.now other.now) 0 (64 * n))) 0
+    }
+{
+    let n = words.len().min(other.len());
+    let mut i = 0;
+    while n - i >= STEP {
+        if !is_none_joined_in::<J>(words, other, i, STEP) {
+            return false;
+        }
+        i += STEP;
+    }
+    is_none_joined_in::<J>(words, other, i, n - i)
+}
+
+/// What happens to the bits in a range, which the mask picks in each word.
+pub(crate) trait Change {
+    ghost on_bit: { Bool → Bool };
+
+    fn change(word: usize, mask: usize) -> usize
+        ensures { (i : ℕ) → test_bit result i ≡ cond (test_bit mask i) (on_bit (test_bit word i)) (test_bit word i) };
+}
+
+pub(crate) struct Set;
+pub(crate) struct Clear;
+pub(crate) struct Flip;
+
+impl Change for Set {
+    ghost on_bit = { specs.to_true };
+
+    #[inline]
+    fn change(word: usize, mask: usize) -> usize {
+        word | mask
+    }
+}
+
+impl Change for Clear {
+    ghost on_bit = { specs.to_false };
+
+    #[inline]
+    fn change(word: usize, mask: usize) -> usize {
+        word & !mask
+    }
+}
+
+impl Change for Flip {
+    ghost on_bit = { not };
+
+    #[inline]
+    fn change(word: usize, mask: usize) -> usize {
+        word ^ mask
+    }
+}
+
+/// The bits from `start % 64` on.
+#[inline]
+fn mask_from(start: usize) -> usize
+    ensures { (i : ℕ) → i < 64 → test_bit result i ≡ leb (start % 64) i }
+{
+    usize::MAX << (start % BITS)
+}
+
+/// The bits up to `last % 64`, with it.
+#[inline]
+pub(crate) fn mask_to(last: usize) -> usize
+    ensures { (i : ℕ) → i < 64 → test_bit result i ≡ leb i (last % 64) }
+{
+    usize::MAX >> (BITS - 1 - last % BITS)
+}
+
+/// Changes the bits from `start` to before `end`.
+pub(crate) fn change_range<C: Change>(words: &mut [usize], start: usize, end: usize)
+    requires { start ≤ end × end ≤ 64 * length words.old }
+    ensures { specs.words.Changed C-Change.on_bit start end words.old words.new }
+{
+    if start == end {
+        return;
+    }
+    let last = end - 1;
+    let mut mask = mask_from(start);
+    let mut i = start / BITS;
+    while i < last / BITS {
+        words[i] = C::change(words[i], mask);
+        mask = usize::MAX;
+        i += 1;
+    }
+    words[i] = C::change(words[i], mask & mask_to(last));
+}
+
+/// How many bits are set from `start` to before `end`.
+pub(crate) fn count_range(words: &[usize], start: usize, end: usize) -> usize
+    requires { start ≤ end × end ≤ 64 * length words.now }
+    ensures { result ≡ length (specs.numbers (specs.words.bit words.now) start (end - start)) % 2 ^ 64 }
+{
+    if start == end {
+        return 0;
+    }
+    let last = end - 1;
+    let low = mask_from(start);
+    let high = mask_to(last);
+    let first = start / BITS;
+    let stop = last / BITS;
+    if first == stop {
+        return ((words[first] & low & high) as u64).count_ones() as usize;
+    }
+    let mut sum = ((words[first] & low) as u64).count_ones() as usize;
+    let mut i = first + 1;
+    while i < stop {
+        sum = sum.wrapping_add((words[i] as u64).count_ones() as usize);
+        i += 1;
+    }
+    sum.wrapping_add(((words[stop] & high) as u64).count_ones() as usize)
+}
+
+/// How a word is read: as it is, or with its bits flipped.
+pub(crate) trait Read {
+    ghost on_bit: { Bool → Bool };
+
+    fn read(word: usize) -> usize
+        ensures { (i : ℕ) → i < 64 → test_bit result i ≡ on_bit (test_bit word i) };
+}
+
+pub(crate) struct AsItIs;
+pub(crate) struct Flipped;
+
+impl Read for AsItIs {
+    ghost on_bit = { λ x. x };
+
+    #[inline]
+    fn read(word: usize) -> usize {
+        word
+    }
+}
+
+impl Read for Flipped {
+    ghost on_bit = { not };
+
+    #[inline]
+    fn read(word: usize) -> usize {
+        !word
+    }
+}
+
+/// Whether no bit is set in the `count` words from `start` on, as they are read.
+#[inline]
+fn is_none_in<R: Read>(words: &[usize], start: usize, count: usize) -> bool
+    requires { start + count ≤ length words.now }
+    ensures {
+        result
+        ≡ eqb (length (specs.numbers (λ i. R-Read.on_bit (specs.words.bit words.now i)) (64 * start) (64 * count))) 0
+    }
+{
+    let mut any = 0;
+    let mut i = 0;
+    while i < count {
+        any |= R::read(words[start + i]);
+        i += 1;
+    }
+    any == 0
+}
+
+/// Whether no bit from `start` to before `end` is set, as the words are read.
+pub(crate) fn is_none_in_range<R: Read>(words: &[usize], start: usize, end: usize) -> bool
+    requires { start ≤ end × end ≤ 64 * length words.now }
+    ensures {
+        result ≡ eqb (length (specs.numbers (λ i. R-Read.on_bit (specs.words.bit words.now i)) start (end - start))) 0
+    }
+{
+    if start == end {
+        return true;
+    }
+    let last = end - 1;
+    let low = mask_from(start);
+    let high = mask_to(last);
+    let first = start / BITS;
+    let stop = last / BITS;
+    if first == stop {
+        return R::read(words[first]) & low & high == 0;
+    }
+    if R::read(words[first]) & low != 0 {
+        return false;
+    }
+    let mut i = first + 1;
+    while stop - i >= STEP {
+        if !is_none_in::<R>(words, i, STEP) {
+            return false;
+        }
+        i += STEP;
+    }
+    is_none_in::<R>(words, i, stop - i) && R::read(words[stop]) & high == 0
+}

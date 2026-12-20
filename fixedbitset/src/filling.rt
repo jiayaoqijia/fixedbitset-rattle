@@ -1,0 +1,131 @@
+// Copyright 2026 The fixedbitset-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Sets made of what an iterator gives: numbers, or the words themselves.
+
+use crate::words::{BITS, mask_to};
+use crate::{Block, FixedBitSet, words_for};
+use std::iter::{Extend, FromIterator, IntoIterator};
+
+impl FixedBitSet {
+    /// With room for the numbers below `bits`, and with these words. Words that are missing are 0, and what is past
+    /// the end is left out. It doesn't ask for more words than it needs.
+    #[partial]
+    pub fn with_capacity_and_blocks<I>(bits: usize, blocks: I) -> FixedBitSet
+    where
+        I: IntoIterator<Item = Block> + Drop,
+        I::IntoIter: Drop,
+        ensures {
+            (start : I-IntoIter) × I-IntoIterator.into_iter_gives blocks start
+            × (words : List ℕ) × specs.UpTo I-IntoIter-Iterator.next_gives start (specs.words.needed bits) words
+            × (result ≡ specs.words.bits_of words bits)
+        }
+    {
+        let count = words_for(bits);
+        let words = some_of(blocks.into_iter(), count);
+        FixedBitSet::of_words(words, bits)
+    }
+
+    /// Adds numbers, and makes room for each that needs it. It panics at `usize::MAX`. This hides the method of
+    /// `Extend`, whose contract can't say which numbers they are.
+    #[partial]
+    pub fn extend<I>(&mut self, numbers: I)
+    where
+        I: IntoIterator<Item = usize> + Drop,
+        I::IntoIter: Drop,
+        ensures {
+            (start : I-IntoIter) × I-IntoIterator.into_iter_gives numbers start
+            × (added : List ℕ) × specs.iter.Drains I-IntoIter-Iterator.next_gives start added
+            × (self.new ≡ specs.added_all self.old added)
+        }
+    {
+        self.add_all(numbers.into_iter());
+    }
+
+    #[partial]
+    fn add_all<I: Iterator<Item = usize> + Drop>(&mut self, mut numbers: I)
+        ensures {
+            (added : List ℕ) × specs.iter.Drains I-Iterator.next_gives numbers added
+            × (self.new ≡ specs.added_all self.old added)
+        }
+    {
+        while let Some(number) = numbers.next() {
+            self.grow_and_insert(number);
+        }
+    }
+
+    /// Adds zeros if there are too few words, and clears the bits past the end.
+    fn of_words(mut words: Vec<usize>, bits: usize) -> FixedBitSet
+        requires { length words ≤ specs.words.needed bits }
+        ensures { result ≡ specs.words.bits_of words bits }
+    {
+        words.resize(words_for(bits), 0);
+        if bits % BITS != 0 {
+            words[bits / BITS] &= mask_to(bits - 1);
+        }
+        FixedBitSet { words, len: bits }
+    }
+}
+
+/// The first `most` items, or all if there are fewer.
+#[partial]
+fn some_of<I: Iterator<Item = usize> + Drop>(mut items: I, most: usize) -> Vec<usize>
+    ensures fits { length result ≤ most }
+    ensures all { specs.UpTo I-Iterator.next_gives items most result }
+{
+    let mut some = Vec::new();
+    while some.len() < most {
+        match items.next() {
+            Some(item) => some.push(item),
+            None => return some,
+        }
+    }
+    some
+}
+
+/// It panics at `usize::MAX`.
+impl Extend<usize> for FixedBitSet {
+    ghost extend_gives = { λ before after. (added : List ℕ) × (after ≡ specs.added_all before added) };
+    ghost extend_one_gives = { λ before number after. after ≡ specs.added before number };
+
+    #[partial]
+    fn extend<I>(&mut self, numbers: I)
+    where
+        I: IntoIterator<Item = usize> + Drop,
+        I::IntoIter: Drop,
+    {
+        self.add_all(numbers.into_iter());
+    }
+
+    #[partial]
+    fn extend_one(collection: &mut FixedBitSet, number: usize) {
+        collection.grow_and_insert(number);
+    }
+}
+
+/// There is room just for the greatest. It panics at `usize::MAX`.
+impl FromIterator<usize> for FixedBitSet {
+    ghost start_gives = { λ it. it ≡ Some [] };
+    ghost collect_one_gives = { λ before number more after. (more ≡ true) × (after ≡ specs.added before number) };
+
+    #[partial]
+    fn from_iter<I>(numbers: I) -> FixedBitSet
+    where
+        I: IntoIterator<Item = usize> + Drop,
+        I::IntoIter: Drop,
+    {
+        let mut made = FixedBitSet::new();
+        made.add_all(numbers.into_iter());
+        made
+    }
+
+    fn start_collecting() -> Option<FixedBitSet> {
+        Some(FixedBitSet::new())
+    }
+
+    #[partial]
+    fn collect_one(collected: &mut FixedBitSet, number: usize, _more: usize) -> bool {
+        collected.grow_and_insert(number);
+        true
+    }
+}

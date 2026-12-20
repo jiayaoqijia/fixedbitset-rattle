@@ -1,0 +1,299 @@
+// Copyright 2026 The fixedbitset-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Iterators over the numbers that are in a set, and over those that aren't. They go from set bit to set bit.
+
+use crate::FixedBitSet;
+use crate::words::BITS;
+use std::iter::FusedIterator;
+use std::marker::Model;
+
+/// Takes the lowest set bit out of a word, and gives its place.
+#[inline]
+fn take_lowest(word: &mut usize) -> usize
+    requires { 0 < word.old }
+    ensures took { specs.spans.Took result word.old word.new }
+    ensures lowest { (i : ℕ) → i < result → specs.spans.test_bit word.old i ≡ false }
+{
+    let place = (*word as u64).trailing_zeros() as usize;
+    *word &= *word - 1;
+    place
+}
+
+/// Takes the highest set bit out of a word, and gives its place.
+#[inline]
+fn take_highest(word: &mut usize) -> usize
+    requires { 0 < word.old }
+    ensures took { specs.spans.Took result word.old word.new }
+    ensures highest { (i : ℕ) → result < i → specs.spans.test_bit word.old i ≡ false }
+{
+    let place = BITS - 1 - (*word as u64).leading_zeros() as usize;
+    *word ^= 1 << place;
+    place
+}
+
+/// What is left of the words from `from` to `to`: `front` of the first, `back` of the last, and all those between.
+#[derive(Clone, Copy)]
+struct Span {
+    front: usize,
+    from: usize,
+    back: usize,
+    to: usize,
+}
+
+impl Span {
+    #[inline]
+    fn over(words: &[usize]) -> Span
+        requires { 64 * length words.now ≤ 2 ^ 64 }
+        ensures sound { specs.spans.Sound words.now result.from result.back result.to }
+        ensures all {
+            specs.spans.left words.now result.front result.from result.back result.to
+            ≡ specs.numbers (specs.words.bit words.now) 0 (64 * length words.now)
+        }
+    {
+        if words.len() == 0 {
+            return Span { front: 0, from: 0, back: 0, to: 1 };
+        }
+        Span { front: words[0], from: 0, back: 0, to: words.len() }
+    }
+
+    #[inline]
+    fn next(&mut self, words: &[usize]) -> Option<usize>
+        requires { specs.spans.Sound words.now self.old.from self.old.back self.old.to }
+        ensures sound { specs.spans.Sound words.now self.new.from self.new.back self.new.to }
+        ensures first {
+            specs.iter.YieldsFirst
+              (specs.spans.left words.now self.old.front self.old.from self.old.back self.old.to)
+              result
+              (specs.spans.left words.now self.new.front self.new.from self.new.back self.new.to)
+        }
+    {
+        while self.front == 0 {
+            let at = self.from + 1;
+            if at == self.to {
+                // Only the last word is left.
+                if self.back == 0 {
+                    return None;
+                }
+                let place = take_lowest(&mut self.back);
+                return Some(self.to * BITS + place);
+            }
+            self.front = words[at];
+            self.from = at;
+        }
+        let place = take_lowest(&mut self.front);
+        Some(self.from * BITS + place)
+    }
+
+    #[inline]
+    fn next_back(&mut self, words: &[usize]) -> Option<usize>
+        requires { specs.spans.Sound words.now self.old.from self.old.back self.old.to }
+        ensures sound { specs.spans.Sound words.now self.new.from self.new.back self.new.to }
+        ensures last {
+            specs.iter.YieldsLast
+              (specs.spans.left words.now self.old.front self.old.from self.old.back self.old.to)
+              result
+              (specs.spans.left words.now self.new.front self.new.from self.new.back self.new.to)
+        }
+    {
+        while self.back == 0 {
+            let at = self.to - 1;
+            if at == self.from {
+                // Only the first word is left.
+                if self.front == 0 {
+                    return None;
+                }
+                let place = take_highest(&mut self.front);
+                return Some(self.from * BITS + place);
+            }
+            self.back = words[at];
+            self.to = at;
+        }
+        let place = take_highest(&mut self.back);
+        Some(self.to * BITS + place)
+    }
+}
+
+/// The numbers in a set, in rising order from the front. A contract sees the list of those that are left.
+pub struct Ones<'a> {
+    words: &'a [usize],
+    span: Span,
+
+    ghost sound: { specs.spans.Sound words.now span.from span.back span.to },
+}
+
+impl<'a> Model for Ones<'a> {
+    ghost Value = { List ℕ };
+    ghost Ones = { λ words span. specs.spans.left words.now span.front span.from span.back span.to };
+}
+
+impl<'a> Drop for Ones<'a> {
+    fn drop(&mut self);
+}
+
+/// The copy has the numbers that are left.
+impl<'a> Clone for Ones<'a> {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> Ones<'a> {
+        Ones { words: self.words, span: self.span }
+    }
+}
+
+impl<'a> Iterator for Ones<'a> {
+    type Item = usize;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        self.span.next(self.words)
+    }
+}
+
+impl<'a> DoubleEndedIterator for Ones<'a> {
+    ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+    ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<usize> {
+        self.span.next_back(self.words)
+    }
+}
+
+impl<'a> FusedIterator for Ones<'a> {}
+
+/// The same numbers, of a set that the iterator owns.
+pub struct IntoOnes {
+    words: Vec<usize>,
+    span: Span,
+
+    ghost sound: { specs.spans.Sound words span.from span.back span.to },
+}
+
+impl Model for IntoOnes {
+    ghost Value = { List ℕ };
+    ghost IntoOnes = { λ words span. specs.spans.left words span.front span.from span.back span.to };
+}
+
+impl Drop for IntoOnes {
+    fn drop(&mut self);
+}
+
+impl Iterator for IntoOnes {
+    type Item = usize;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        self.span.next(&self.words)
+    }
+}
+
+impl DoubleEndedIterator for IntoOnes {
+    ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+    ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<usize> {
+        self.span.next_back(&self.words)
+    }
+}
+
+impl FusedIterator for IntoOnes {}
+
+/// The numbers below the length that aren't in a set, in rising order.
+pub struct Zeroes<'a> {
+    words: &'a [usize],
+    len: usize,
+    front: usize,
+    from: usize,
+
+    ghost sound: {
+        64 * length words.now ≤ 2 ^ 64 × len ≤ 64 * length words.now × from < max 1 (length words.now)
+        × ((front ≡ 0) ⊎ (from < length words.now))
+    },
+}
+
+impl<'a> Model for Zeroes<'a> {
+    ghost Value = { List ℕ };
+    ghost Zeroes = { λ words len front from. specs.spans.zeroes_left words.now front from len };
+}
+
+impl<'a> Drop for Zeroes<'a> {
+    fn drop(&mut self);
+}
+
+impl<'a> Iterator for Zeroes<'a> {
+    type Item = usize;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        while self.front == 0 {
+            let at = self.from + 1;
+            if at >= self.words.len() {
+                return None;
+            }
+            self.front = !self.words[at];
+            self.from = at;
+        }
+        let at = self.from * BITS + take_lowest(&mut self.front);
+        // The bits past the end of the set are 0 too.
+        if at < self.len { Some(at) } else { None }
+    }
+}
+
+impl<'a> FusedIterator for Zeroes<'a> {}
+
+impl FixedBitSet {
+    /// The numbers in the set, in rising order from the front.
+    #[inline]
+    pub fn ones(&self) -> Ones<'_>
+        ensures { result ≡ specs.ones self.now }
+    {
+        Ones { words: &self.words, span: Span::over(&self.words) }
+    }
+
+    /// The same, for a set that isn't needed any more.
+    #[inline]
+    pub fn into_ones(self) -> IntoOnes
+        ensures { result ≡ specs.ones self }
+    {
+        let FixedBitSet { words, len: _ } = self;
+        let span = Span::over(&words);
+        IntoOnes { words, span }
+    }
+
+    /// The numbers below `len` that aren't in the set, in rising order.
+    #[inline]
+    pub fn zeroes(&self) -> Zeroes<'_>
+        ensures { result ≡ specs.zeroes self.now }
+    {
+        let front = if self.words.len() == 0 { 0 } else { !self.words[0] };
+        Zeroes { words: &self.words, len: self.len, front, from: 0 }
+    }
+
+    /// The smallest number in the set.
+    #[inline]
+    pub fn minimum(&self) -> Option<usize>
+        ensures { result ≡ specs.first (specs.ones self.now) }
+    {
+        self.ones().next()
+    }
+
+    /// The greatest number in the set.
+    #[inline]
+    pub fn maximum(&self) -> Option<usize>
+        ensures { result ≡ specs.last (specs.ones self.now) }
+    {
+        self.ones().next_back()
+    }
+}

@@ -1,0 +1,51 @@
+// Copyright 2026 The fixedbitset-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Books seats, and finds a day that suits two people, with proofs.
+
+use fixedbitset::FixedBitSet;
+
+/// Books the free seat with the smallest number, and says which it is. It never panics.
+#[total]
+pub fn book(taken: &mut FixedBitSet) -> Option<usize>
+    ensures {
+        elim result [
+            | Some seat ↦ specs.is_first_free seat taken.old × (taken.new ≡ specs.bits.set taken.old seat true)
+            | None ↦ (specs.bits.zeroes taken.old ≡ []) × (taken.new ≡ taken.old)
+        ]
+    }
+{
+    let seat = taken.zeroes().next()?;
+    taken.insert(seat);
+    Some(seat)
+}
+
+/// The first day on which both are free. The days of each are those on which they are free.
+#[total]
+pub fn first_common_day(one: &FixedBitSet, other: &FixedBitSet) -> Option<usize>
+    ensures { result ≡ specs.bits.first (specs.bits.ones (specs.bits.common one.now other.now)) }
+{
+    (one & other).minimum()
+}
+
+#[unconfined]
+fn main() {
+    let mut taken = FixedBitSet::with_capacity(100);
+    taken.insert_range(..64);
+    taken.toggle(3);
+    assert!(book(&mut taken) == Some(3));
+    assert!(book(&mut taken) == Some(64));
+    assert!(taken.count_ones(..) == 65);
+
+    let one: FixedBitSet = [2, 5, 12, 30].into_iter().collect();
+    let other: FixedBitSet = [3, 12, 5, 70].into_iter().collect();
+    assert!(first_common_day(&one, &other) == Some(5));
+    println!("{:?}", one.intersection(&other).collect::<Vec<usize>>());
+
+    // There is room for 0 to 30 in `one`, so it has to grow first.
+    let mut all = one.clone();
+    all.union_with(&other);
+    assert!(all.len() == 71 && one.is_subset(&all) && !all.contains(1_000));
+    all.grow_and_insert(1_000);
+    println!("{} numbers, the greatest is {}", all.count_ones(..), all.maximum().unwrap());
+}

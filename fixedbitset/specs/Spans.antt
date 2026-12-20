@@ -1,0 +1,44 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What an iterator over the numbers of some words has left. It has taken bits out of copies of two words.
+
+from Prim.Native.Nat use max, suc, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.fixedbitset.specs.Numbers use numbers
+from Rattle.fixedbitset.specs.Words use bit
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, true, not, ◌&&◌
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub from native.Bits use test_bit
+
+-- The bit at `place` was set, and is taken out.
+abbrev pub Took : (place old new : ℕ) → Type 0
+Took place old new =
+    place < 64 × test_bit old place ≡ true × ((i : ℕ) → test_bit new i ≡ (test_bit old i && not (eqb i place)))
+
+-- The word at `from` is now `front`, the word at `to` is now `back`, and the others are as they were.
+abbrev pub pending : (words : List ℕ) (front from back to : ℕ) → ℕ → Bool
+pending words front from back to i =
+    cond (eqb (i / 64) from)
+      (test_bit front (i % 64))
+      (cond (eqb (i / 64) to) (test_bit back (i % 64)) (bit words i))
+
+-- The numbers of the words from `from` to `to`.
+unfoldable pub left : (words : List ℕ) (front from back to : ℕ) → List ℕ
+left words front from back to = numbers (pending words front from back to) (64 * from) (64 * (suc to - from))
+
+-- `to` is past the last word only while `back` is 0.
+abbrev pub Sound : (words : List ℕ) (from back to : ℕ) → Type 0
+Sound words from back to =
+    from < to × to ≤ max 1 (length words) × 64 * length words ≤ 2 ^ 64 × ((back ≡ 0) ⊎ (to < length words))
+
+-- The same for the numbers below `len` that aren't in the set. `front` has the bits that are 0 in the word at `from`.
+abbrev pub missing : (words : List ℕ) (front from : ℕ) → ℕ → Bool
+missing words front from i = cond (eqb (i / 64) from) (test_bit front (i % 64)) (not (bit words i))
+
+unfoldable pub zeroes_left : (words : List ℕ) (front from len : ℕ) → List ℕ
+zeroes_left words front from len = numbers (missing words front from) (64 * from) (len - 64 * from)

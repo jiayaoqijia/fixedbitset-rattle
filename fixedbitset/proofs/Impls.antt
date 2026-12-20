@@ -1,0 +1,47 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The laws of comparing and hashing.
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.core.specs.Lemmas.Traits.Cmp as laws
+use Rattle.core.specs.Lemmas.Traits.Hash as hash_laws
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_laws
+use Rattle.core.specs.Traits.Cmp as cmp
+from Rattle.fixedbitset.specs.Lemmas.Order use order_ties, order_total, same_bits
+from Rattle.fixedbitset.specs use hashed, order, same
+from std.Bool use Bool
+from std.List use List
+from std.Option use some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+pub traits-impl-PartialEq-for-FixedBitSet-laws : cmp.IsPartialEquivalence (cmp.list_eq same)
+traits-impl-PartialEq-for-FixedBitSet-laws =
+    partial_laws.of_equivalence (laws.list_equal (laws.ties laws.bool_total))
+
+pub traits-impl-Eq-for-FixedBitSet-laws : cmp.IsEquivalence (cmp.list_eq same)
+traits-impl-Eq-for-FixedBitSet-laws = laws.list_equal (laws.ties laws.bool_total)
+
+pub traits-impl-PartialOrd-for-FixedBitSet-laws : cmp.IsPartialOrder (cmp.list_eq same) λ x y. some (order x y)
+traits-impl-PartialOrd-for-FixedBitSet-laws =
+    let of_order = partial_laws.of_total order_total in
+    record {
+      antisymm = of_order.antisymm;
+      trans = of_order.trans;
+      matches_eq = order_ties;
+      congr = λ x y z is. of_order.congr x y z (sym (order_ties x y) ∙ is);
+    }
+
+pub traits-impl-Ord-for-FixedBitSet-total : cmp.IsTotalOrder order
+traits-impl-Ord-for-FixedBitSet-total = order_total
+
+pub traits-impl-Ord-for-FixedBitSet-matches_partial_cmp : (x y : List Bool) → some (order x y) ≡ some (order x y)
+traits-impl-Ord-for-FixedBitSet-matches_partial_cmp = λ _ _. refl
+
+pub traits-impl-Ord-for-FixedBitSet-matches_eq :
+    (x y : List Bool) → cmp.list_eq same x y ≡ cmp.is_eq (order x y)
+traits-impl-Ord-for-FixedBitSet-matches_eq = order_ties
+
+pub traits-impl-Hash-for-FixedBitSet-respects_eq : hash_laws.Respects (cmp.list_eq same) hashed
+traits-impl-Hash-for-FixedBitSet-respects_eq = λ x y is. hash_laws.by_value hashed (same_bits x y is)

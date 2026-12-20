@@ -1,0 +1,12 @@
+{
+  "name": "fixedbitset-rattle",
+  "version": "0.1.0",
+  "description": "Use fixedbitset-rattle, a proved `FixedBitSet` for Rattle: a set of small numbers kept as one bit each, with unions, intersections, ranges and iterators.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/fixedbitset-rattle",
+  "repository": "https://github.com/jiayaoqijia/fixedbitset-rattle"
+}

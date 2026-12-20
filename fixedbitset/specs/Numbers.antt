@@ -1,0 +1,11 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero, ℕ
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Those that pass, of the `count` numbers from `start`, in rising order.
+abbrev pub numbers : (passes : ℕ → Bool) (start count : ℕ) → List ℕ
+numbers _ _ zero = []
+numbers passes start (suc count) = cond (passes start) [ start ] [] ++ numbers passes (suc start) count

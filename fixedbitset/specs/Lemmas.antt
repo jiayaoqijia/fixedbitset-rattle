@@ -1,0 +1,8 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a caller's proofs may use: `Bits` says what each operation does to one number, `Finding` what the first number
+-- in a list says, and `Order` that equal sets are the same list.
+pub mod Bits
+pub mod Finding
+pub mod Order

@@ -1,0 +1,465 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the methods of one set.
+from RattleGenerated.Prelude use ThisTarget
+mod Sets {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.core.specs.Sequences.Slice.Bound use Bound, Picks
+from Rattle.core.specs.Traits.Clone use Appends, Equal, or_itself
+use Rattle.fixedbitset.crate.needs {𝓁} as needs
+from Rattle.fixedbitset.specs.Lemmas.Bits use beyond, has_replicate, one_bit, got
+from Rattle.fixedbitset.crate.proofs.Loops {𝓁} use one_of, without
+from Rattle.fixedbitset.crate.proofs.Numbers use numbers_at_most, numbers_same, numbers_split
+from Rattle.fixedbitset.crate.proofs.Words use
+    Kept, empty, held, is_of, more_zeros, not_more, one_written, past_of, range_changed, words_from, zeroed
+from Rattle.fixedbitset.specs use changed, grown, has, numbers, ones_between
+from Rattle.fixedbitset.specs.Words use Changed, bit, needed
+from native.Bits use bit_and-one, test_bit, test_bit-bit_or, test_bit-div-two-pow
+from native.Bool use eqb, ltb
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-replicate, replicate, set, take,
+    take_of_length-le
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Making one
+
+pub impl-FixedBitSet-new-invariant_of-result : needs.impl-FixedBitSet-new-invariant_of-result-goal
+impl-FixedBitSet-new-invariant_of-result known =
+    let kept = empty known.new.result known.new.ensures.value in
+    record { sized = kept.0; past = past_of {bits = []} kept; }
+
+pub impl-FixedBitSet-new-returns : needs.impl-FixedBitSet-new-returns-goal
+impl-FixedBitSet-new-returns known = is_of (empty known.new.result known.new.ensures.value)
+
+made : {words : List ℕ} {count len : ℕ} → words ≡ replicate count 0 → count ≡ needed len
+    → Kept words len (replicate len false)
+made {words = words} {len = len} is enough = zeroed words len (is ∙ ap (λ n. replicate n 0) enough)
+
+pub impl-FixedBitSet-with_capacity-invariant_of-result : needs.impl-FixedBitSet-with_capacity-invariant_of-result-goal
+impl-FixedBitSet-with_capacity-invariant_of-result known =
+    let kept = made known.vec!from_zero.ensures.elements known.vec!words_for.ensures.value in
+    record { sized = kept.0; past = past_of kept; }
+
+pub impl-FixedBitSet-with_capacity-returns : needs.impl-FixedBitSet-with_capacity-returns-goal
+impl-FixedBitSet-with_capacity-returns known =
+    is_of (made known.vec!from_zero.ensures.elements known.vec!words_for.ensures.value)
+
+-- ---- Reading one
+
+pub impl-FixedBitSet-len-returns : needs.impl-FixedBitSet-len-returns-goal
+impl-FixedBitSet-len-returns known =
+    let old = known.fields_of-self in
+    sym (held known.invariant_of-self.sized known.invariant_of-self.past old.is).1
+
+-- What `word >> k & 1` says.
+read_bit : (v k : ℕ) (b : Bool) → test_bit v k ≡ b → bit_and (v / 2 ^ k) 1 ≡ cond b 1 0
+read_bit v k b is =
+    let here : k + 0 ≡ k = omega in
+    bit_and-one (v / 2 ^ k)
+    ∙ ap (λ x. cond x 1 0) (test_bit-div-two-pow k v 0 ∙ ap (test_bit v) here ∙ is)
+
+-- The bit of a number in the word that was read.
+found : {words read : List ℕ} {len at v : ℕ} {bits : List Bool}
+    → Kept words len bits → at < len → read ≡ words → get_elem? read (at / 64) ≡ some v
+    → test_bit v (at % 64) ≡ has bits at
+found {words = words} {read = read} {at = at} {v = v} {bits = bits} kept below same is =
+    let here : at / 64 < length read = omega only (ap length same, kept.0, below) in
+    ap (λ w. test_bit w (at % 64)) (sym (got {words = read} here is) ∙ ap (λ it. get_or it (at / 64) 0) same)
+    ∙ kept.2 at
+
+is_in : (v k : ℕ) → bit_and (v / 2 ^ k) 1 ≡ 1 → test_bit v k ≡ true
+is_in v k one = go (test_bit v k) refl
+  where
+    go : (b : Bool) → test_bit v k ≡ b → b ≡ true
+    go true _ = refl
+    go false e = absurd (omega only (read_bit v k false e, one))
+
+is_out : (v k : ℕ) → (bit_and (v / 2 ^ k) 1 ≡ 1 → ⊥) → test_bit v k ≡ false
+is_out v k other = go (test_bit v k) refl
+  where
+    go : (b : Bool) → test_bit v k ≡ b → b ≡ false
+    go true e = absurd (other (read_bit v k true e))
+    go false _ = refl
+
+pub impl-FixedBitSet-contains-returns : needs.impl-FixedBitSet-contains-returns-goal
+impl-FixedBitSet-contains-returns known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    elim known.after-if-bit-len.branch [
+      | inl way ↦
+          way.value-is
+          ∙ sym (is_in way.element-value.value (known.args.bit % 64) way.if-deref-eq1.is)
+          ∙ found kept way.if-bit-len.is way.deref.ensures.value way.element-value.is
+      | inr way ↦
+          way.value-is
+          ∙ elim way.not-then-bit-len.branch [
+            | inl out ↦ sym (beyond known.args.self.now known.args.bit (omega only (kept.1, out.if-bit-len.is)))
+            | inr unset ↦
+                sym (is_out unset.element-value.value (known.args.bit % 64) unset.if-deref-eq1.is)
+                ∙ found kept unset.if-bit-len.is unset.deref.ensures.value unset.element-value.is
+          ]
+    ]
+
+-- ---- Growing
+
+grow_kept : {words new : List ℕ} {len len' count : ℕ} {bits : List Bool}
+    → Kept words len bits → len < len' → count ≡ needed len'
+    → Appends (or_itself Equal) (take count words) (replicate (count - length words) 0) new
+    → Kept new len' (grown len' bits)
+grow_kept {words = words} {new = new} {len = len} {len' = len'} {count = count} kept more enough (copies, same, is) =
+    let longer : length words ≤ count = omega only (kept.0, enough, more) in
+    more_zeros (count - length words) kept more
+      (is ∙ ap (λ front. front ++ copies) (take_of_length-le words longer)
+        ∙ ap (λ back. words ++ back) (equal_copies (replicate (count - length words) 0) copies same))
+      (omega only (longer, enough))
+
+moved : {words words' : List ℕ} {len len' : ℕ} {bits : List Bool} → words' ≡ words → len' ≡ len
+    → Kept words len bits → Kept words' len' bits
+moved same_words same_len kept =
+    (ap length same_words ∙ kept.0 ∙ ap needed (sym same_len), kept.1 ∙ sym same_len, λ i.
+      ap (λ it. bit it i) same_words ∙ kept.2 i)
+
+pub impl-FixedBitSet-grow-invariant_of-self : needs.impl-FixedBitSet-grow-invariant_of-self-goal
+impl-FixedBitSet-grow-invariant_of-self known =
+    let old = known.fields_of-self in
+    let bits = known.args.bits in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let now = known.if-bits-len in
+    let after : Kept now.self-words now.self-len (grown bits known.args.self.old) = elim now.branch [
+            | inl way ↦
+                moved way.self-words-is way.self-len-is
+                  (grow_kept kept way.if-bits-len.is way.words_for.ensures.value way.resize.ensures.value)
+            | inr way ↦ moved way.self-words-is way.self-len-is (not_more kept way.if-bits-len.is)
+          ] in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-FixedBitSet-grow-returns : needs.impl-FixedBitSet-grow-returns-goal
+impl-FixedBitSet-grow-returns known =
+    let old = known.fields_of-self in
+    let bits = known.args.bits in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let now = known.if-bits-len in
+    let after : Kept now.self-words now.self-len (grown bits known.args.self.old) = elim now.branch [
+            | inl way ↦
+                moved way.self-words-is way.self-len-is
+                  (grow_kept kept way.if-bits-len.is way.words_for.ensures.value way.resize.ensures.value)
+            | inr way ↦ moved way.self-words-is way.self-len-is (not_more kept way.if-bits-len.is)
+          ] in
+    known.end-self ∙ is_of after
+
+-- ---- Writing one bit
+
+-- A word of a set is replaced.
+replaced : {words new old written : List ℕ} {len at w v : ℕ} {bits : List Bool} (b : Bool)
+    → Kept words len bits → at < length bits
+    → old ≡ words → written ≡ new → get_elem? old (at / 64) ≡ some v → written ≡ set old (at / 64) w
+    → ((k : ℕ) → k < 64 → test_bit w k ≡ cond (eqb k (at % 64)) b (test_bit v k))
+    → Kept new len (set bits at b)
+replaced {words = words} {old = old} {len = len} {at = at} {w = w} {v = v} b kept inside before after is_v is wrote =
+    let below : at < len = omega only (inside, kept.1) in
+    let here : at / 64 < length old = omega only (ap length before, kept.0, below) in
+    one_written at b w kept below (sym after ∙ is ∙ ap (λ it. set it (at / 64) w) before) λ k small.
+      wrote k small
+      ∙ ap (λ x. cond (eqb k (at % 64)) b (test_bit x k))
+          (sym (got {words = old} here is_v) ∙ ap (λ it. get_or it (at / 64) 0) before)
+
+one_at : (k i : ℕ) {space : ℕ} → space ≡ 2 ^ 64 → k < 64 → test_bit (1 * 2 ^ k % space) i ≡ eqb i k
+one_at k i is small = ap (λ m. test_bit (1 * 2 ^ k % m) i) is ∙ one_bit k i small
+
+bit_put : (v w k at : ℕ) {space : ℕ} → space ≡ 2 ^ 64 → at < 64
+    → w ≡ bit_or v (1 * 2 ^ at % space)
+    → test_bit w k ≡ cond (eqb k at) true (test_bit v k)
+bit_put v w k at {space = space} wide small is =
+    ap (λ x. test_bit x k) is
+    ∙ test_bit-bit_or v (1 * 2 ^ at % space) k
+    ∙ ap (λ x. test_bit v k || x) (one_at at k wide small)
+    ∙ by_cases (test_bit v k) (eqb k at)
+  where
+    by_cases : (x y : Bool) → (x || y) ≡ cond y true x
+    by_cases true true = refl
+    by_cases true false = refl
+    by_cases false true = refl
+    by_cases false false = refl
+
+bit_taken : (v w k at : ℕ) {space : ℕ} → space ≡ 2 ^ 64 → at < 64 → v < space
+    → w ≡ bit_and v (space - 1 - 1 * 2 ^ at % space)
+    → test_bit w k ≡ cond (eqb k at) false (test_bit v k)
+bit_taken v w k at {space = space} wide small fits is =
+    ap (λ x. test_bit x k) is
+    ∙ without v (1 * 2 ^ at % space) k fits (mod-lt (1 * 2 ^ at) (omega only (wide))) wide
+    ∙ ap (λ x. test_bit v k && not x) (one_at at k wide small)
+    ∙ by_cases (test_bit v k) (eqb k at)
+  where
+    by_cases : (x y : Bool) → (x && not y) ≡ cond y false x
+    by_cases true true = refl
+    by_cases true false = refl
+    by_cases false true = refl
+    by_cases false false = refl
+
+bit_flipped : (v k at : ℕ) {space : ℕ} → space ≡ 2 ^ 64 → at < 64
+    → test_bit (bit_xor v (1 * 2 ^ at % space)) k ≡ cond (eqb k at) (not (test_bit v at)) (test_bit v k)
+bit_flipped v k at {space = space} wide small =
+    one_of v (1 * 2 ^ at % space) k
+    ∙ ap (λ x. cond x (not (test_bit v k)) (test_bit v k)) (one_at at k wide small)
+    ∙ (let cases : (k ≡ at) ⊎ (k ≡ at → ⊥) = omega in
+      elim cases [
+        | inl same ↦ ap (λ n. cond (eqb k at) (not (test_bit v n)) (test_bit v k)) same
+        | inr other ↦
+            let no : eqb k at ≡ false = grind only (other) in
+            ap (λ c. cond c (not (test_bit v k)) (test_bit v k)) no
+            ∙ ap (λ c. cond c (not (test_bit v at)) (test_bit v k)) (sym no)
+      ])
+
+pub impl-FixedBitSet-put_at-in_bounds-value : needs.impl-FixedBitSet-put_at-in_bounds-value-goal
+impl-FixedBitSet-put_at-in_bounds-value known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    omega only (ap length known.deref_mut-word.ensures.before, kept.0, kept.1, known.requires)
+
+pub impl-FixedBitSet-put_at-invariant_of-self : needs.impl-FixedBitSet-put_at-invariant_of-self-goal
+impl-FixedBitSet-put_at-invariant_of-self known =
+    let old = known.fields_of-self in
+    let at = known.args.bit in
+    let v = known.element-value.value in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let after : Kept known.borrow-deref_mut.new old.len (set known.args.self.old at known.args.enabled) =
+            replaced {w = known.borrow-word.new} {v = v} known.args.enabled kept known.requires
+              known.deref_mut-word.ensures.before known.deref_mut-word.ensures.after known.element-value.is known.end-value
+              λ k small. elim known.if-enabled.branch [
+                | inl way ↦
+                    bit_put v known.borrow-word.new k (at % 64) known.wide_words.address_space omega way.end-word
+                    ∙ ap (λ b. cond (eqb k (at % 64)) b (test_bit v k)) (sym way.if-enabled.is)
+                | inr way ↦
+                    bit_taken v known.borrow-word.new k (at % 64) known.wide_words.address_space omega
+                      known.ranges-word.word way.end-word
+                    ∙ ap (λ b. cond (eqb k (at % 64)) b (test_bit v k)) (sym way.if-enabled.is)
+              ] in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-FixedBitSet-put_at-returns : needs.impl-FixedBitSet-put_at-returns-goal
+impl-FixedBitSet-put_at-returns known =
+    let old = known.fields_of-self in
+    let at = known.args.bit in
+    let v = known.element-value.value in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let after : Kept known.borrow-deref_mut.new old.len (set known.args.self.old at known.args.enabled) =
+            replaced {w = known.borrow-word.new} {v = v} known.args.enabled kept known.requires
+              known.deref_mut-word.ensures.before known.deref_mut-word.ensures.after known.element-value.is known.end-value
+              λ k small. elim known.if-enabled.branch [
+                | inl way ↦
+                    bit_put v known.borrow-word.new k (at % 64) known.wide_words.address_space omega way.end-word
+                    ∙ ap (λ b. cond (eqb k (at % 64)) b (test_bit v k)) (sym way.if-enabled.is)
+                | inr way ↦
+                    bit_taken v known.borrow-word.new k (at % 64) known.wide_words.address_space omega
+                      known.ranges-word.word way.end-word
+                    ∙ ap (λ b. cond (eqb k (at % 64)) b (test_bit v k)) (sym way.if-enabled.is)
+              ] in
+    known.end-self ∙ is_of after
+
+pub impl-FixedBitSet-flip_at-in_bounds-value : needs.impl-FixedBitSet-flip_at-in_bounds-value-goal
+impl-FixedBitSet-flip_at-in_bounds-value known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    omega only (ap length known.deref_mut.ensures.before, kept.0, kept.1, known.requires)
+
+flipped_kept : {words new old written : List ℕ} {len v space : ℕ} {bits : List Bool} (at : ℕ)
+    → Kept words len bits → at < length bits
+    → old ≡ words → written ≡ new → get_elem? old (at / 64) ≡ some v → space ≡ 2 ^ 64
+    → written ≡ set old (at / 64) (bit_xor v (1 * 2 ^ (at % 64) % space))
+    → Kept new len (set bits at (not (has bits at)))
+flipped_kept {words = words} {old = old} {v = v} {space = space} {bits = bits} at kept inside before after is_v wide is =
+    let here = found kept (omega only (inside, kept.1)) before is_v in
+    replaced {w = bit_xor v (1 * 2 ^ (at % 64) % space)} {v = v} (not (has bits at)) kept inside before after is_v is
+      λ k _. bit_flipped v k (at % 64) wide omega
+        ∙ ap (λ b. cond (eqb k (at % 64)) (not b) (test_bit v k)) here
+
+pub impl-FixedBitSet-flip_at-invariant_of-self : needs.impl-FixedBitSet-flip_at-invariant_of-self-goal
+impl-FixedBitSet-flip_at-invariant_of-self known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let after = flipped_kept known.args.bit kept known.requires known.deref_mut.ensures.before known.deref_mut.ensures.after
+            known.element-value.is known.wide_words.address_space known.end-value in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-FixedBitSet-flip_at-returns : needs.impl-FixedBitSet-flip_at-returns-goal
+impl-FixedBitSet-flip_at-returns known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    known.end-self
+    ∙ is_of (flipped_kept known.args.bit kept known.requires known.deref_mut.ensures.before known.deref_mut.ensures.after
+        known.element-value.is known.wide_words.address_space known.end-value)
+
+-- ---- All of one
+
+pub impl-FixedBitSet-clear-returns : needs.impl-FixedBitSet-clear-returns-goal
+impl-FixedBitSet-clear-returns known =
+    let old = known.fields_of-self in
+    let bits = known.args.self.old in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let cleared = known.clear_from.ensures.value in
+    let size = ap length (sym known.deref_mut.ensures.after) ∙ cleared.0 ∙ ap length known.deref_mut.ensures.before in
+    let after : Kept known.borrow-deref_mut.new old.len (replicate (length bits) false) =
+            (size ∙ kept.0, length-replicate (length bits) false ∙ kept.1, λ i.
+              ap (λ it. bit it i) (sym known.deref_mut.ensures.after)
+              ∙ cleared.1 i
+              ∙ (let none : ltb i (64 * 0) ≡ false = grind in ap (λ b. b && bit known.deref_mut.result.old i) none)
+              ∙ sym (has_replicate (length bits) i)) in
+    known.end-self ∙ is_of after
+
+below : {words read : List ℕ} {space : ℕ} (j : ℕ) → 0 < 2 ^ 64 → space ≡ 2 ^ 64 → read ≡ words
+    → ((index item : ℕ) → get_elem? read index ≡ some item → item < space)
+    → get_or words j 0 < 2 ^ 64
+below {words = words} {read = read} j some_space wide same each =
+    let cases : (j < length read) ⊎ (length read ≤ j) = omega in
+    let moved_to : get_or words j 0 ≡ get_or read j 0 = ap (λ it. get_or it j 0) (sym same) in
+    elim cases [
+      | inl inside ↦
+          let fits = each j (get_or read j 0) (get_elem?-eq-get_or read 0 inside) in
+          omega only (fits, wide, moved_to)
+      | inr past ↦
+          let none = get_or-eq_default read 0 past in
+          omega only (none, some_space, moved_to)
+    ]
+
+pub impl-FixedBitSet-as_slice-returns : needs.impl-FixedBitSet-as_slice-returns-goal
+impl-FixedBitSet-as_slice-returns known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let small : (j : ℕ) → get_or old.words j 0 < 2 ^ 64 = λ j.
+            below j (omega only (known.wide_words.address_space)) known.wide_words.address_space known.deref.ensures.value
+              λ index item is. known.deref.range-items index item is in
+    known.deref.ensures.value ∙ sym (words_from kept small)
+
+-- ---- Ranges of one
+
+pub impl-FixedBitSet-2-count_between-count_range-requires : needs.impl-FixedBitSet-2-count_between-count_range-requires-goal
+impl-FixedBitSet-2-count_between-count_range-requires known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    (known.requires.0, omega only (known.requires.1, kept.0, kept.1, ap length known.deref.ensures.value))
+
+same_numbers : {words read : List ℕ} {len : ℕ} {bits : List Bool} (f : Bool → Bool) (start count : ℕ)
+    → Kept words len bits → read ≡ words
+    → numbers (λ i. f (bit read i)) start count ≡ numbers (λ i. f (has bits i)) start count
+same_numbers {read = read} {bits = bits} f start count kept same =
+    numbers_same (λ i. f (bit read i)) (λ i. f (has bits i)) start count λ i _ _.
+      ap f (ap (λ it. bit it i) same ∙ kept.2 i)
+
+pub impl-FixedBitSet-2-count_between-returns : needs.impl-FixedBitSet-2-count_between-returns-goal
+impl-FixedBitSet-2-count_between-returns known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let start = known.args.start in
+    let count = known.args.end - start in
+    let most = numbers_at_most (has known.args.self.now) start count in
+    known.count_range.ensures.value
+    ∙ ap (λ l. length l % 2 ^ 64) (same_numbers (λ b. b) start count kept known.deref.ensures.value)
+    ∙ mod-eq_of_lt (omega only (most, known.ranges.end, known.wide_words.address_space))
+
+pub impl-FixedBitSet-2-is_none_between-is_none_in_range-requires : needs.impl-FixedBitSet-2-is_none_between-is_none_in_range-requires-goal
+impl-FixedBitSet-2-is_none_between-is_none_in_range-requires _ known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    (known.requires.0, omega only (known.requires.1, kept.0, kept.1, ap length known.deref.ensures.value))
+
+pub impl-FixedBitSet-2-is_none_between-returns : needs.impl-FixedBitSet-2-is_none_between-returns-goal
+impl-FixedBitSet-2-is_none_between-returns g known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let start = known.args.start in
+    known.is_none_in_range.ensures.value
+    ∙ ap (λ l. eqb (length l) 0)
+        (same_numbers g.R-Read.on_bit start (known.args.end - start) kept known.deref.ensures.value)
+
+pub impl-FixedBitSet-2-change-change_range-requires : needs.impl-FixedBitSet-2-change-change_range-requires-goal
+impl-FixedBitSet-2-change-change_range-requires _ known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    (known.requires.0, omega only (known.requires.1, kept.0, kept.1, ap length known.deref_mut.ensures.before))
+
+change_kept : {words new old written : List ℕ} {len : ℕ} {bits : List Bool} (change : Bool → Bool) (start end : ℕ)
+    → Kept words len bits → start ≤ end × end ≤ length bits
+    → old ≡ words → written ≡ new → Changed change start end old written
+    → Kept new len (changed change start end bits)
+change_kept {words = words} {new = new} change start end kept (ordered, fits) before after did =
+    let moved_did : Changed change start end words new =
+            subst (λ it. Changed change start end it new) before
+              (subst (λ it. Changed change start end _ it) after did) in
+    range_changed change start end kept (ordered, omega only (fits, kept.1)) moved_did
+
+pub impl-FixedBitSet-2-change-invariant_of-self : needs.impl-FixedBitSet-2-change-invariant_of-self-goal
+impl-FixedBitSet-2-change-invariant_of-self g known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    let after = change_kept g.C-Change.on_bit known.args.start known.args.end kept known.requires
+            known.deref_mut.ensures.before known.deref_mut.ensures.after known.change_range.ensures.value in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-FixedBitSet-2-change-returns : needs.impl-FixedBitSet-2-change-returns-goal
+impl-FixedBitSet-2-change-returns g known =
+    let old = known.fields_of-self in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past old.is in
+    known.end-self
+    ∙ is_of (change_kept g.C-Change.on_bit known.args.start known.args.end kept known.requires
+        known.deref_mut.ensures.before known.deref_mut.ensures.after known.change_range.ensures.value)
+
+-- The range that was picked, with something else said of it.
+picked : {starts ends : Bound ℕ → Type 0} {n m : ℕ} {Q : (start end : ℕ) → Type 0} (s e : ℕ) → n ≡ m
+    → ((start end : ℕ) → s ≡ start → e ≡ end → Q start end)
+    → Picks starts ends n (λ start end. (s ≡ start) × (e ≡ end))
+    → Picks starts ends m Q
+picked {starts = starts} {ends = ends} {Q = Q} s e same follows found_it =
+    let (first, last, is_first, is_last, ordered, fits, is) =
+            subst (λ len. Picks starts ends len λ start end. (s ≡ start) × (e ≡ end)) same found_it in
+    (first, last, is_first, is_last, ordered, fits, follows _ _ is.0 is.1)
+
+pub impl-FixedBitSet-count_zeroes-overflow_sub-result-2 : needs.impl-FixedBitSet-count_zeroes-overflow_sub-result-2-goal
+impl-FixedBitSet-count_zeroes-overflow_sub-result-2 _ known =
+    let start = known.range-start.result.start in
+    let most = numbers_at_most (has known.args.self.now) start (known.range-start.result.end - start) in
+    omega only (most, known.count_between.ensures.value)
+
+pub impl-FixedBitSet-count_zeroes-returns : needs.impl-FixedBitSet-count_zeroes-returns-goal
+impl-FixedBitSet-count_zeroes-returns _ known =
+    let bits = known.args.self.now in
+    let found_it = known.range-start.result in
+    let most = numbers_at_most (has bits) found_it.start (found_it.end - found_it.start) in
+    picked found_it.start found_it.end known.len.ensures.value (λ start end is_start is_end.
+        let same : length (ones_between bits start end) ≡ length (ones_between bits found_it.start found_it.end) =
+                ap (λ s. length (ones_between bits s end)) (sym is_start)
+                ∙ ap (λ e. length (ones_between bits found_it.start e)) (sym is_end) in
+        let total : (found_it.end - found_it.start) - known.count_between.result + length (ones_between bits start end)
+                ≡ end - start =
+                omega only (same, most, is_start, is_end, known.count_between.ensures.value) in
+        total)
+      known.range-start.ensures.value
+
+all_or_none : (bits : List Bool) (start count : ℕ)
+    → eqb (length (numbers (λ i. not (has bits i)) start count)) 0 ≡ eqb (length (numbers (has bits) start count)) count
+all_or_none bits start count = grind only (numbers_split (has bits) start count)
+
+pub impl-FixedBitSet-contains_all_in_range-returns : needs.impl-FixedBitSet-contains_all_in_range-returns-goal
+impl-FixedBitSet-contains_all_in_range-returns _ known =
+    let bits = known.args.self.now in
+    let found_it = known.range-start.result in
+    picked found_it.start found_it.end known.len.ensures.value (λ start end is_start is_end.
+        known.is_none_between.ensures.value
+        ∙ all_or_none bits found_it.start (found_it.end - found_it.start)
+        ∙ ap (λ s. eqb (length (ones_between bits s found_it.end)) (found_it.end - s)) is_start
+        ∙ ap (λ e. eqb (length (ones_between bits start e)) (e - start)) is_end)
+      known.range-start.ensures.value
+
+pub impl-FixedBitSet-is_full-returns : needs.impl-FixedBitSet-is_full-returns-goal
+impl-FixedBitSet-is_full-returns known =
+    known.is_none_between.ensures.value
+    ∙ all_or_none known.args.self.now 0 (known.len.result - 0)
+    ∙ ap (λ n. eqb (length (numbers (has known.args.self.now) 0 n)) n)
+        (let same : known.len.result - 0 ≡ length known.args.self.now = omega only (known.len.ensures.value) in same)

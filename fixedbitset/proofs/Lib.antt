@@ -1,0 +1,150 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Chains
+pub mod Filling
+pub mod Loops
+pub mod Numbers
+pub mod Ones
+pub mod Pairs
+pub mod Places
+pub mod Sets
+pub mod Spans
+pub mod Traits
+pub mod Words
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.fixedbitset.crate.proofs.Chains use
+    sets-impl-Among-a-IN-next_back-loop-self-preserved,
+    sets-impl-Among-a-IN-next_back-returns-then-contains-clause-last,
+    sets-impl-DoubleEndedIterator-for-SymmetricDifference-a-next_back-returns,
+    sets-impl-DoubleEndedIterator-for-Union-a-next_back-returns,
+    sets-impl-FixedBitSet-difference-returns,
+    sets-impl-FixedBitSet-intersection-returns
+pub from Rattle.fixedbitset.crate.proofs.Filling use
+    filling-impl-FixedBitSet-add_all-loop-numbers-preserved,
+    filling-impl-FixedBitSet-add_all-returns,
+    filling-impl-FixedBitSet-of_words-invariant_of-result,
+    filling-impl-FixedBitSet-of_words-returns,
+    filling-some_of-loop-some-preserved,
+    filling-some_of-returns-in-None-clause-all
+pub from Rattle.fixedbitset.crate.proofs.Loops use
+    words-change_range-loop-i-preserved,
+    words-change_range-returns,
+    words-clear_from-loop-i-preserved,
+    words-clear_from-returns,
+    words-count_joined-loop-i-preserved,
+    words-count_range-loop-i-init,
+    words-count_range-loop-i-preserved,
+    words-count_range-returns,
+    words-count_range-returns-then-first-stop,
+    words-impl-Change-for-Clear-change-returns,
+    words-impl-Change-for-Flip-change-returns,
+    words-impl-Change-for-Set-change-returns,
+    words-impl-Join-for-Both-join-returns,
+    words-impl-Join-for-Either-join-returns,
+    words-impl-Join-for-OneOf-join-returns,
+    words-impl-Join-for-Without-join-returns,
+    words-impl-Read-for-Flipped-read-returns,
+    words-is_none_in-loop-i-preserved,
+    words-is_none_in_range-loop-stop-init,
+    words-is_none_in_range-loop-stop-preserved,
+    words-is_none_in_range-returns,
+    words-is_none_in_range-returns-then-first-stop,
+    words-is_none_in_range-returns-then-not-is_none_in,
+    words-is_none_in_range-returns-then-read-ne0,
+    words-is_none_joined-loop-n-preserved,
+    words-is_none_joined-returns,
+    words-is_none_joined-returns-then-not-is_none_joined_in,
+    words-is_none_joined_in-loop-i-preserved,
+    words-join_with-loop-i-preserved,
+    words-mask_from-returns,
+    words-mask_to-returns
+pub from Rattle.fixedbitset.crate.proofs.Ones use
+    ones-impl-FixedBitSet-into_ones-returns,
+    ones-impl-FixedBitSet-maximum-returns,
+    ones-impl-FixedBitSet-ones-returns,
+    ones-impl-FixedBitSet-zeroes-returns,
+    ones-impl-Iterator-for-Zeroes-a-next-loop-self-preserved,
+    ones-impl-Iterator-for-Zeroes-a-next-returns,
+    ones-impl-Iterator-for-Zeroes-a-next-returns-then-at-len,
+    ones-impl-Span-next-loop-self-preserved,
+    ones-impl-Span-next-returns-clause-first,
+    ones-impl-Span-next-returns-then-at-to-clause-first,
+    ones-impl-Span-next-returns-then-back-eq0-clause-first,
+    ones-impl-Span-next_back-loop-self-preserved,
+    ones-impl-Span-next_back-returns-clause-last,
+    ones-impl-Span-next_back-returns-then-at-from-clause-last,
+    ones-impl-Span-next_back-returns-then-front-eq0-clause-last,
+    ones-impl-Span-over-returns-clause-all,
+    ones-impl-Span-over-returns-then-len-eq0-clause-all
+pub from Rattle.fixedbitset.crate.proofs.Pairs use
+    impl-FixedBitSet-2-count_joined-returns-clause-fits,
+    impl-FixedBitSet-2-count_joined-returns-clause-is,
+    impl-FixedBitSet-2-count_past-count_between-requires,
+    impl-FixedBitSet-2-count_past-returns,
+    impl-FixedBitSet-2-is_none_joined-returns,
+    impl-FixedBitSet-2-is_none_past-is_none_between-requires,
+    impl-FixedBitSet-2-is_none_past-returns,
+    impl-FixedBitSet-difference_count-overflow_add-result,
+    impl-FixedBitSet-difference_count-returns,
+    impl-FixedBitSet-difference_with-returns,
+    impl-FixedBitSet-intersect_with-returns,
+    impl-FixedBitSet-intersection_count-returns,
+    impl-FixedBitSet-is_disjoint-returns,
+    impl-FixedBitSet-is_subset-returns,
+    impl-FixedBitSet-symmetric_difference_count-overflow_add-result,
+    impl-FixedBitSet-symmetric_difference_count-overflow_add-result-2,
+    impl-FixedBitSet-symmetric_difference_count-returns,
+    impl-FixedBitSet-symmetric_difference_with-invariant_of-self,
+    impl-FixedBitSet-symmetric_difference_with-returns,
+    impl-FixedBitSet-union_count-overflow_add-result,
+    impl-FixedBitSet-union_count-overflow_add-result-2,
+    impl-FixedBitSet-union_count-returns,
+    impl-FixedBitSet-union_with-invariant_of-self,
+    impl-FixedBitSet-union_with-returns
+pub from Rattle.fixedbitset.crate.proofs.Places use
+    ones-take_highest-returns-clause-highest,
+    ones-take_highest-returns-clause-took,
+    ones-take_lowest-returns-clause-lowest,
+    ones-take_lowest-returns-clause-took
+pub from Rattle.fixedbitset.crate.proofs.Sets use
+    impl-FixedBitSet-2-change-change_range-requires,
+    impl-FixedBitSet-2-change-invariant_of-self,
+    impl-FixedBitSet-2-change-returns,
+    impl-FixedBitSet-2-count_between-count_range-requires,
+    impl-FixedBitSet-2-count_between-returns,
+    impl-FixedBitSet-2-is_none_between-is_none_in_range-requires,
+    impl-FixedBitSet-2-is_none_between-returns,
+    impl-FixedBitSet-as_slice-returns,
+    impl-FixedBitSet-clear-returns,
+    impl-FixedBitSet-contains-returns,
+    impl-FixedBitSet-contains_all_in_range-returns,
+    impl-FixedBitSet-count_zeroes-overflow_sub-result-2,
+    impl-FixedBitSet-count_zeroes-returns,
+    impl-FixedBitSet-flip_at-in_bounds-value,
+    impl-FixedBitSet-flip_at-invariant_of-self,
+    impl-FixedBitSet-flip_at-returns,
+    impl-FixedBitSet-grow-invariant_of-self,
+    impl-FixedBitSet-grow-returns,
+    impl-FixedBitSet-is_full-returns,
+    impl-FixedBitSet-len-returns,
+    impl-FixedBitSet-new-invariant_of-result,
+    impl-FixedBitSet-new-returns,
+    impl-FixedBitSet-put_at-in_bounds-value,
+    impl-FixedBitSet-put_at-invariant_of-self,
+    impl-FixedBitSet-put_at-returns,
+    impl-FixedBitSet-with_capacity-invariant_of-result,
+    impl-FixedBitSet-with_capacity-returns
+pub from Rattle.fixedbitset.crate.proofs.Traits use
+    traits-impl-BitAnd-a-FixedBitSet-for-a-FixedBitSet-bitand-returns,
+    traits-impl-BitOr-a-FixedBitSet-for-a-FixedBitSet-bitor-returns,
+    traits-impl-BitXor-a-FixedBitSet-for-a-FixedBitSet-bitxor-returns,
+    traits-impl-FixedBitSet-digits-loop-i-preserved,
+    traits-impl-FixedBitSet-digits-returns,
+    traits-impl-Hash-for-FixedBitSet-hash-returns,
+    traits-impl-Ord-for-FixedBitSet-cmp-returns,
+    traits-impl-PartialEq-for-FixedBitSet-eq-returns

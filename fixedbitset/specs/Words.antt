@@ -1,0 +1,57 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How words keep the bits of a set. `as_slice` shows the words, and so do hashes and the order of sets.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from native.Bits use test_bit
+from native.Bool use leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- How many words hold `len` bits.
+abbrev pub needed : (len : ℕ) → ℕ
+needed len = (len + 63) / 64
+
+-- Each word has 64 bits, the lowest first.
+abbrev pub bit : List ℕ → ℕ → Bool
+bit words i = test_bit (get_or words (i / 64) 0) (i % 64)
+
+abbrev pub table : {A : Type 0} (count : ℕ) → (ℕ → A) → List A
+table zero _ = []
+table (suc count) f = f 0 ∷ table count λ i. f (suc i)
+
+unfoldable pub bits_of : (words : List ℕ) (len : ℕ) → List Bool
+bits_of words len = table len (bit words)
+
+-- The number with these `count` lowest bits.
+abbrev pub packed : (ℕ → Bool) → (count : ℕ) → ℕ
+packed _ zero = 0
+packed f (suc count) = packed f count + cond (f count) (2 ^ count) 0
+
+-- The words of a set, with zeros after its last bit.
+unfoldable pub words_of : List Bool → List ℕ
+words_of bits = table (needed (length bits)) λ j. packed (λ i. get_or bits (64 * j + i) false) 64
+
+-- ---- What the loops over words do
+
+-- Two lists of words, joined bit by bit.
+abbrev pub both : (on_bits : Bool → Bool → Bool) (a b : List ℕ) → ℕ → Bool
+both on_bits a b i = on_bits (bit a i) (bit b i)
+
+-- The first `n` words are joined with those of `other`, and the rest is as before.
+abbrev pub Joined : (on_bits : Bool → Bool → Bool) (n : ℕ) (old other new : List ℕ) → Type 0
+Joined on_bits n old other new =
+    (length new ≡ length old)
+    × ((i : ℕ) → bit new i ≡ cond (ltb i (64 * n)) (both on_bits old other i) (bit old i))
+
+abbrev pub inside : (start end i : ℕ) → Bool
+inside start end i = leb start i && ltb i end
+
+-- The bits from `start` to before `end` are changed, and the others are as before.
+abbrev pub Changed : (change : Bool → Bool) (start end : ℕ) (old new : List ℕ) → Type 0
+Changed change start end old new =
+    (length new ≡ length old)
+    × ((i : ℕ) → bit new i ≡ cond (inside start end i) (change (bit old i)) (bit old i))

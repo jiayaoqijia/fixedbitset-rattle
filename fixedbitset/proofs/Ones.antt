@@ -1,0 +1,289 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the iterators.
+from RattleGenerated.Prelude use ThisTarget
+mod Ones {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+use Rattle.fixedbitset.crate.needs {𝓁} as needs
+from Rattle.fixedbitset.specs.Lemmas.Bits use beyond, got
+from Rattle.fixedbitset.crate.proofs.Numbers use numbers_same, numbers_until
+from Rattle.fixedbitset.crate.proofs.Spans use
+    all_left, all_zeroes, first_of_back, first_zero, first_of_front, last_of_back, last_of_front, last_word, next_word,
+    next_zeroes, no_zeroes, nothing_left, zeroes_past
+from Rattle.fixedbitset.crate.proofs.Words use Kept, held
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst, YieldsLast
+from Rattle.fixedbitset.specs use has, last, numbers, ones
+from Rattle.fixedbitset.specs.Spans use left, zeroes_left
+from Rattle.fixedbitset.specs.Words use bit
+from RattleLanguage.Target use address_space
+from native.List use get_or, length
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The words that are left
+
+pub ones-impl-Span-over-returns-then-len-eq0-clause-all : needs.ones-impl-Span-over-returns-then-len-eq0-clause-all-goal
+ones-impl-Span-over-returns-then-len-eq0-clause-all known =
+    let words = known.args.words.now in
+    let none : length words ≡ 0 = sym known.len.ensures.value ∙ known.if-len-eq0.is in
+    all_left words 0 1 (nothing words none) (grind only (none))
+  where
+    nothing : (words : List ℕ) → length words ≡ 0 → 0 ≡ get_or words 0 0
+    nothing [] _ = refl
+    nothing (_ ∷ _) never = absurd (omega only (never))
+
+pub ones-impl-Span-over-returns-clause-all : needs.ones-impl-Span-over-returns-clause-all-goal
+ones-impl-Span-over-returns-clause-all known =
+    let words = known.args.words.now in
+    let some : 0 < length words = omega only (known.if-len-eq0.is, known.len.ensures.value) in
+    all_left words known.element-words.value known.len-2.result
+      (sym (got {words = words} some known.element-words.is)) (grind only (some, known.len-2.ensures.value))
+
+pub ones-impl-Span-next-returns-then-back-eq0-clause-first : needs.ones-impl-Span-next-returns-then-back-eq0-clause-first-goal
+ones-impl-Span-next-returns-then-back-eq0-clause-first known =
+    let words = known.args.words.now in
+    let from = known.loop-self.self-from in
+    let to = known.args.self.old.to in
+    let none : left words known.loop-self.self-front from known.args.self.old.back to ≡ [] =
+            ap (λ f. left words f from known.args.self.old.back to) known.loop-self-test.is
+            ∙ ap (λ b. left words 0 from b to) known.if-back-eq0.is
+            ∙ nothing_left words from to (omega only (known.at.is, known.if-at-to.is)) in
+    (sym known.loop-self.invariant.1 ∙ none, ap (λ it. left words it.front it.from it.back it.to) known.end-self ∙ none)
+
+pub ones-impl-Span-next-returns-then-at-to-clause-first : needs.ones-impl-Span-next-returns-then-at-to-clause-first-goal
+ones-impl-Span-next-returns-then-at-to-clause-first known =
+    let words = known.args.words.now in
+    let from = known.loop-self.self-from in
+    let to = known.args.self.old.to in
+    let back = known.args.self.old.back in
+    let place = known.take_lowest-place.result in
+    let empty = known.loop-self-test.is in
+    let same : 64 * to + place ≡ to * 64 + place = omega in
+    sym known.loop-self.invariant.1
+    ∙ ap (λ f. left words f from back to) empty
+    ∙ first_of_back words from back known.borrow-take_lowest.new to place (omega only (known.at.is, known.if-at-to.is))
+        known.take_lowest-place.ensures.took known.take_lowest-place.ensures.lowest
+    ∙ ap (λ at. at ∷ left words 0 from known.borrow-take_lowest.new to) same
+    ∙ ap (λ rest. (to * 64 + place) ∷ rest)
+        (sym (ap (λ it. left words it.front it.from it.back it.to) known.end-self
+          ∙ ap (λ f. left words f from known.borrow-take_lowest.new to) empty))
+
+pub ones-impl-Span-next-loop-self-preserved : needs.ones-impl-Span-next-loop-self-preserved-goal
+ones-impl-Span-next-loop-self-preserved known =
+    let words = known.args.words.now in
+    let from = known.loop-self.self-from in
+    let to = known.args.self.old.to in
+    let back = known.args.self.old.back in
+    let (apart, inside, fits, sound) = known.loop-self.invariant.0 in
+    let is = known.at.is in
+    let more : suc from < to = omega only (apart, is, known.if-at-to.is) in
+    let here : known.at.result < length words = grind only (more, is, inside) in
+    ((omega only (more, is), inside, fits, sound),
+      ap (λ j. left words known.element-words.value j back to) (let next : known.at.result ≡ suc from = omega only (is) in next)
+      ∙ ap (λ w. left words w (suc from) back to)
+          (sym (got {words = words} here known.element-words.is)
+            ∙ ap (λ j. get_or words j 0) (let next : known.at.result ≡ suc from = omega only (is) in next))
+      ∙ sym (next_word words from back to more)
+      ∙ ap (λ f. left words f from back to) (sym known.loop-self-test.is)
+      ∙ known.loop-self.invariant.1)
+
+pub ones-impl-Span-next-returns-clause-first : needs.ones-impl-Span-next-returns-clause-first-goal
+ones-impl-Span-next-returns-clause-first known =
+    let words = known.args.words.now in
+    let from = known.loop-self.self-from in
+    let to = known.args.self.old.to in
+    let back = known.args.self.old.back in
+    let place = known.take_lowest-place-2.result in
+    let same : 64 * from + place ≡ from * 64 + place = omega in
+    sym known.loop-self.invariant.1
+    ∙ first_of_front words known.loop-self.self-front known.borrow-take_lowest-2.new from back to place
+        known.loop-self.invariant.0.0 known.take_lowest-place-2.ensures.took known.take_lowest-place-2.ensures.lowest
+    ∙ ap (λ at. at ∷ left words known.borrow-take_lowest-2.new from back to) same
+    ∙ ap (λ rest. (from * 64 + place) ∷ rest) (sym (ap (λ it. left words it.front it.from it.back it.to) known.end-self))
+
+pub ones-impl-Span-next_back-returns-then-front-eq0-clause-last : needs.ones-impl-Span-next_back-returns-then-front-eq0-clause-last-goal
+ones-impl-Span-next_back-returns-then-front-eq0-clause-last known =
+    let words = known.args.words.now in
+    let front = known.args.self.old.front in
+    let from = known.args.self.old.from in
+    let to = known.loop-self.self-to in
+    let none : left words front from known.loop-self.self-back to ≡ [] =
+            ap (λ b. left words front from b to) known.loop-self-test.is
+            ∙ ap (λ f. left words f from 0 to) known.if-front-eq0.is
+            ∙ nothing_left words from to (omega only (known.at.is, known.if-at-from.is, known.loop-self.invariant.0.0)) in
+    (sym known.loop-self.invariant.1 ∙ none, ap (λ it. left words it.front it.from it.back it.to) known.end-self ∙ none)
+
+pub ones-impl-Span-next_back-returns-then-at-from-clause-last : needs.ones-impl-Span-next_back-returns-then-at-from-clause-last-goal
+ones-impl-Span-next_back-returns-then-at-from-clause-last known =
+    let words = known.args.words.now in
+    let front = known.args.self.old.front in
+    let from = known.args.self.old.from in
+    let to = known.loop-self.self-to in
+    let place = known.take_highest-place.result in
+    let new = known.borrow-take_highest.new in
+    let empty = known.loop-self-test.is in
+    let same : 64 * from + place ≡ from * 64 + place = omega in
+    sym known.loop-self.invariant.1
+    ∙ ap (λ b. left words front from b to) empty
+    ∙ last_of_front words front new from to place
+        (omega only (known.at.is, known.if-at-from.is, known.loop-self.invariant.0.0))
+        known.take_highest-place.ensures.took known.take_highest-place.ensures.highest
+    ∙ ap (λ at. left words new from 0 to ++ [ at ]) same
+    ∙ ap (λ rest. rest ++ [ from * 64 + place ])
+        (sym (ap (λ it. left words it.front it.from it.back it.to) known.end-self
+          ∙ ap (λ b. left words new from b to) empty))
+
+pub ones-impl-Span-next_back-loop-self-preserved : needs.ones-impl-Span-next_back-loop-self-preserved-goal
+ones-impl-Span-next_back-loop-self-preserved known =
+    let words = known.args.words.now in
+    let front = known.args.self.old.front in
+    let from = known.args.self.old.from in
+    let to = known.loop-self.self-to in
+    let at = known.at.result in
+    let (apart, inside, fits, sound) = known.loop-self.invariant.0 in
+    let is = known.at.is in
+    let more : from < at = omega only (apart, is, known.if-at-from.is) in
+    let next : suc at ≡ to = omega only (apart, is) in
+    let here : at < length words = grind only (more, next, inside) in
+    ((more, omega only (next, inside), fits, inr here),
+      ap (λ w. left words front from w at) (sym (got {words = words} here known.element-words.is))
+      ∙ sym (last_word words front from to at more next)
+      ∙ ap (λ b. left words front from b to) (sym known.loop-self-test.is)
+      ∙ known.loop-self.invariant.1)
+
+pub ones-impl-Span-next_back-returns-clause-last : needs.ones-impl-Span-next_back-returns-clause-last-goal
+ones-impl-Span-next_back-returns-clause-last known =
+    let words = known.args.words.now in
+    let front = known.args.self.old.front in
+    let from = known.args.self.old.from in
+    let to = known.loop-self.self-to in
+    let place = known.take_highest-place-2.result in
+    let new = known.borrow-take_highest-2.new in
+    let same : 64 * to + place ≡ to * 64 + place = omega in
+    sym known.loop-self.invariant.1
+    ∙ last_of_back words front from known.loop-self.self-back new to place known.loop-self.invariant.0.0
+        known.take_highest-place-2.ensures.took known.take_highest-place-2.ensures.highest
+    ∙ ap (λ at. left words front from new to ++ [ at ]) same
+    ∙ ap (λ rest. rest ++ [ to * 64 + place ])
+        (sym (ap (λ it. left words it.front it.from it.back it.to) known.end-self))
+
+-- ---- The sets
+
+-- The words have no more than the set does.
+whole_set : {words read : List ℕ} {len : ℕ} {bits : List Bool} → Kept words len bits → read ≡ words
+    → numbers (bit read) 0 (64 * length read) ≡ ones bits
+whole_set {words = words} {read = read} {bits = bits} kept same =
+    ap (λ it. numbers (bit it) 0 (64 * length it)) same
+    ∙ numbers_same (bit words) (has bits) 0 (64 * length words) (λ i _ _. kept.2 i)
+    ∙ numbers_until (has bits) 0 (length bits) (64 * length words) (omega only (kept.0, kept.1)) λ i past.
+        beyond bits i (omega only (past))
+
+pub ones-impl-FixedBitSet-ones-returns : needs.ones-impl-FixedBitSet-ones-returns-goal
+ones-impl-FixedBitSet-ones-returns known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let span = known.over.result in
+    ap (λ it. left it span.front span.from span.back span.to) (known.deref.ensures.value ∙ sym known.deref-2.ensures.value)
+    ∙ known.over.ensures.all
+    ∙ whole_set kept known.deref-2.ensures.value
+
+pub ones-impl-FixedBitSet-into_ones-returns : needs.ones-impl-FixedBitSet-into_ones-returns-goal
+ones-impl-FixedBitSet-into_ones-returns known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let span = known.over-span.result in
+    ap (λ it. left it span.front span.from span.back span.to) (sym known.deref.ensures.value)
+    ∙ known.over-span.ensures.all
+    ∙ whole_set kept known.deref.ensures.value
+
+pub ones-impl-FixedBitSet-zeroes-returns : needs.ones-impl-FixedBitSet-zeroes-returns-goal
+ones-impl-FixedBitSet-zeroes-returns known =
+    let words = known.fields_of-self.words in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let front = known.if-len-eq0.front in
+    let len = known.fields_of-self.len in
+    ap (λ it. zeroes_left it front 0 len) known.deref-2.ensures.value
+    ∙ all_zeroes words front len known.args.self.now kept.1 kept.2 (elim known.if-len-eq0.branch [
+        | inl way ↦ inl (omega only (way.if-len-eq0.is, known.len.ensures.value, kept.0))
+        | inr way ↦
+            let some : 0 < length words = omega only (way.if-len-eq0.is, known.len.ensures.value) in
+            let first : get_or words 0 0 ≡ way.element-value.value =
+                    ap (λ it. get_or it 0 0) (sym way.deref.ensures.value)
+                    ∙ got {words = way.deref.result.now}
+                        (omega only (some, ap length way.deref.ensures.value)) way.element-value.is in
+            inr (omega only (first, way.ranges-value.value, known.wide_words.address_space),
+              omega only (first, way.front-is, way.front.is, known.wide_words.address_space))
+      ])
+
+last_of : (xs : List ℕ) (x : ℕ) → last (xs ++ [ x ]) ≡ some x
+last_of [] _ = refl
+last_of (_ ∷ []) _ = refl
+last_of (_ ∷ y ∷ rest) x = last_of (y ∷ rest) x
+
+took_last : (before after : List ℕ) (it : Option ℕ) → YieldsLast before it after → it ≡ last before
+took_last before after (some x) is = sym (ap last is ∙ last_of after x)
+took_last before after none is = sym (ap last is.0)
+
+pub ones-impl-FixedBitSet-maximum-returns : needs.ones-impl-FixedBitSet-maximum-returns-goal
+ones-impl-FixedBitSet-maximum-returns known =
+    took_last known.ones.result known.borrow-next_back.new known.next_back.result known.next_back.ensures.value.lower
+    ∙ ap last known.ones.ensures.value
+
+-- ---- The zeros
+
+pub ones-impl-Iterator-for-Zeroes-a-next-returns-then-at-len : needs.ones-impl-Iterator-for-Zeroes-a-next-returns-then-at-len-goal
+ones-impl-Iterator-for-Zeroes-a-next-returns-then-at-len known =
+    let words = known.fields_of-self.words.now in
+    let len = known.fields_of-self.len in
+    let from = known.loop-self.self-from in
+    let none : zeroes_left words known.loop-self.self-front from len ≡ [] =
+            ap (λ f. zeroes_left words f from len) known.loop-self-test.is
+            ∙ no_zeroes words from len (omega only (known.at.is, known.if-at-len.is, known.len.ensures.value,
+                known.invariant_of-self.sound.1)) in
+    record { lower =
+      (known.fields_of-self.is ∙ sym known.loop-self.invariant.2 ∙ none, known.end-self ∙ none) }
+
+pub ones-impl-Iterator-for-Zeroes-a-next-loop-self-preserved : needs.ones-impl-Iterator-for-Zeroes-a-next-loop-self-preserved-goal
+ones-impl-Iterator-for-Zeroes-a-next-loop-self-preserved known =
+    let words = known.fields_of-self.words.now in
+    let len = known.fields_of-self.len in
+    let from = known.loop-self.self-from in
+    let at = known.at.result in
+    let space = known.wide_words.address_space in
+    let front = (address_space known.target - 1) - known.element-self-words.value in
+    let here : at < length words = omega only (known.if-at-len.is, known.len.ensures.value) in
+    let word = got {words = words} here known.element-self-words.is in
+    (grind only (here), inr here,
+      next_zeroes words front from at len known.at.is (omega only (word, known.ranges-self-words.value, space))
+        (omega only (word, space))
+      ∙ ap (λ f. zeroes_left words f from len) (sym known.loop-self-test.is)
+      ∙ known.loop-self.invariant.2)
+
+pub ones-impl-Iterator-for-Zeroes-a-next-returns : needs.ones-impl-Iterator-for-Zeroes-a-next-returns-goal
+ones-impl-Iterator-for-Zeroes-a-next-returns known =
+    let words = known.fields_of-self.words.now in
+    let len = known.fields_of-self.len in
+    let from = known.loop-self.self-from in
+    let front = known.loop-self.self-front in
+    let new = known.borrow-take_lowest.new in
+    let place = known.take_lowest.result in
+    let took = known.take_lowest.ensures.took in
+    let lowest = known.take_lowest.ensures.lowest in
+    let before : known.args.self.old ≡ zeroes_left words front from len =
+            known.fields_of-self.is ∙ sym known.loop-self.invariant.2 in
+    let at : 64 * from + place ≡ known.at.result = omega only (known.at.is) in
+    elim known.if-at-len-2.branch [
+      | inl way ↦
+          subst (λ it. Lifted YieldsFirst known.args.self.old it known.args.self.new) (sym way.value-is) (record { lower =
+            before
+            ∙ first_zero words front new from place len (omega only (at, way.if-at-len-2.is)) took lowest
+            ∙ ap (λ x. x ∷ zeroes_left words new from len) at
+            ∙ ap (λ rest. known.at.result ∷ rest) (sym known.end-self) })
+      | inr way ↦
+          let none = zeroes_past words front new from place len (omega only (at, way.if-at-len-2.is)) took lowest in
+          subst (λ it. Lifted YieldsFirst known.args.self.old it known.args.self.new) (sym way.value-is)
+            (record { lower = (before ∙ none.0, known.end-self ∙ none.1) })
+    ]

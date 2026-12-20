@@ -1,0 +1,223 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each operation does to one bit. A list of bits is what its bits are, so each proof about a set goes one bit at a
+-- time, and ends with `is_set`.
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.fixedbitset.specs use changed, common, difference, grown, has, intersection, symmetric_difference, union
+from Rattle.fixedbitset.specs.Words use bit, bits_of, inside, table
+from native.Bits use digit_laws, test_bit, test_bit-mod-two-pow, test_bit-two-pow, zero-test_bit
+from native.Bool use eqb, ltb
+from native.List use
+    drop, ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length,
+    length-map, lengths, replicate, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A table
+
+pub table_length : {A : Type 0} (n : ℕ) (f : ℕ → A) → length (table n f) ≡ n
+table_length zero _ = refl
+table_length (suc n) f = ap suc (table_length n λ i. f (suc i))
+
+pub table_has : {A : Type 0} (n : ℕ) (f : ℕ → A) (d : A) (i : ℕ) → i < n → get_or (table n f) i d ≡ f i
+table_has zero _ _ _ never = absurd omega
+table_has (suc _) _ _ zero _ = refl
+table_has (suc n) f d (suc i) below = table_has n (λ i. f (suc i)) d i omega
+
+pub beyond : (bits : List Bool) (i : ℕ) → length bits ≤ i → has bits i ≡ false
+beyond bits i past = get_or-eq_default bits false past
+
+pub is_set : (words : List ℕ) (len : ℕ) (bits : List Bool)
+    → length bits ≡ len
+    → ((i : ℕ) → i < len → bit words i ≡ has bits i)
+    → bits_of words len ≡ bits
+unfolding bits_of
+is_set words len bits same each =
+    ext_get_or false _ _ (table_length len (bit words) ∙ sym same) λ i below.
+      let inside : i < len = omega (below, table_length len (bit words)) in
+      table_has len (bit words) false i inside ∙ each i inside
+
+pub bits_length : (words : List ℕ) (len : ℕ) → length (bits_of words len) ≡ len
+unfolding bits_of
+bits_length words len = table_length len (bit words)
+
+Past : (words : List ℕ) (len : ℕ) → Type 0
+Past words len = (i : ℕ) → len ≤ i → bit words i ≡ false
+
+pub bits_has : (words : List ℕ) (len : ℕ)
+    → ((i : ℕ) → len ≤ i → bit words i ≡ false)
+    → (i : ℕ) → has (bits_of words len) i ≡ bit words i
+unfolding bits_of
+bits_has words len past i =
+    let cases : (i < len) ⊎ (len ≤ i) = omega in
+    elim cases [
+      | inl below ↦ table_has len (bit words) false i below
+      | inr over ↦
+          beyond (table len (bit words)) i (omega (over, table_length len (bit words))) ∙ sym (past i over)
+    ]
+
+-- ---- What each operation does to one bit
+
+pub has_replicate : (n i : ℕ) → has (replicate n false) i ≡ false
+unfolding replicate
+has_replicate zero _ = refl
+has_replicate (suc _) zero = refl
+has_replicate (suc n) (suc i) = has_replicate n i
+
+pub has_set : (bits : List Bool) (at : ℕ) (b : Bool) (i : ℕ) → at < length bits
+    → has (set bits at b) i ≡ cond (eqb i at) b (has bits i)
+has_set [] _ _ _ never = absurd omega
+has_set (_ ∷ _) zero _ zero _ = refl
+has_set (_ ∷ _) zero _ (suc i) _ = grind
+has_set (_ ∷ _) (suc at) _ zero _ = grind
+has_set (_ ∷ bits) (suc at) b (suc i) below =
+    has_set bits at b i omega ∙ grind
+
+pub has_grown : (len : ℕ) (bits : List Bool) (i : ℕ) → has (grown len bits) i ≡ has bits i
+has_grown len bits i = go bits i
+  where
+    go : (xs : List Bool) (i : ℕ) → has (xs ++ replicate (len - length bits) false) i ≡ has xs i
+    go [] i = has_replicate (len - length bits) i
+    go (_ ∷ _) zero = refl
+    go (_ ∷ xs) (suc i) = go xs i
+
+pub length_grown : (len : ℕ) (bits : List Bool) → length (grown len bits) ≡ max len (length bits)
+length_grown len bits = grind (lengths)
+
+or_false : (b : Bool) → (b || false) ≡ b
+or_false true = refl
+or_false false = refl
+
+and_false : (b : Bool) → (b && false) ≡ false
+and_false true = refl
+and_false false = refl
+
+and_true : (b : Bool) → (b && true) ≡ b
+and_true true = refl
+and_true false = refl
+
+pub has_union : (xs ys : List Bool) (i : ℕ) → has (union xs ys) i ≡ (has xs i || has ys i)
+has_union [] _ _ = refl
+has_union (x ∷ xs) [] i = sym (or_false (has (x ∷ xs) i))
+has_union (_ ∷ _) (_ ∷ _) zero = refl
+has_union (_ ∷ xs) (_ ∷ ys) (suc i) = has_union xs ys i
+
+pub length_union : (xs ys : List Bool) → length (union xs ys) ≡ max (length xs) (length ys)
+length_union [] _ = grind
+length_union (_ ∷ _) [] = grind
+length_union (_ ∷ xs) (_ ∷ ys) = grind (length_union xs ys)
+
+pub has_symmetric : (xs ys : List Bool) (i : ℕ)
+    → has (symmetric_difference xs ys) i ≡ cond (has ys i) (not (has xs i)) (has xs i)
+has_symmetric [] ys i = go (has ys i)
+  where
+    go : (b : Bool) → b ≡ cond b true false
+    go true = refl
+    go false = refl
+has_symmetric (_ ∷ _) [] _ = refl
+has_symmetric (_ ∷ _) (_ ∷ _) zero = refl
+has_symmetric (_ ∷ xs) (_ ∷ ys) (suc i) = has_symmetric xs ys i
+
+pub length_symmetric : (xs ys : List Bool)
+    → length (symmetric_difference xs ys) ≡ max (length xs) (length ys)
+length_symmetric [] _ = grind
+length_symmetric (_ ∷ _) [] = grind
+length_symmetric (_ ∷ xs) (_ ∷ ys) = grind (length_symmetric xs ys)
+
+pub has_intersection : (xs ys : List Bool) (i : ℕ) → has (intersection xs ys) i ≡ (has xs i && has ys i)
+has_intersection [] _ _ = refl
+has_intersection (x ∷ _) [] zero = sym (and_false x)
+has_intersection (_ ∷ xs) [] (suc i) = has_intersection xs [] i
+has_intersection (_ ∷ _) (_ ∷ _) zero = refl
+has_intersection (_ ∷ xs) (_ ∷ ys) (suc i) = has_intersection xs ys i
+
+pub length_intersection : (xs ys : List Bool) → length (intersection xs ys) ≡ length xs
+length_intersection [] _ = refl
+length_intersection (_ ∷ xs) [] = ap suc (length_intersection xs [])
+length_intersection (_ ∷ xs) (_ ∷ ys) = ap suc (length_intersection xs ys)
+
+pub has_difference : (xs ys : List Bool) (i : ℕ) → has (difference xs ys) i ≡ (has xs i && not (has ys i))
+has_difference [] _ _ = refl
+has_difference (x ∷ xs) [] i = sym (and_true (has (x ∷ xs) i))
+has_difference (_ ∷ _) (_ ∷ _) zero = refl
+has_difference (_ ∷ xs) (_ ∷ ys) (suc i) = has_difference xs ys i
+
+pub length_difference : (xs ys : List Bool) → length (difference xs ys) ≡ length xs
+length_difference [] _ = refl
+length_difference (_ ∷ _) [] = refl
+length_difference (_ ∷ xs) (_ ∷ ys) = ap suc (length_difference xs ys)
+
+pub has_common : (xs ys : List Bool) (i : ℕ) → has (common xs ys) i ≡ (has xs i && has ys i)
+has_common [] _ _ = refl
+has_common (x ∷ xs) [] i = sym (and_false (has (x ∷ xs) i))
+has_common (_ ∷ _) (_ ∷ _) zero = refl
+has_common (_ ∷ xs) (_ ∷ ys) (suc i) = has_common xs ys i
+
+pub length_common : (xs ys : List Bool) → length (common xs ys) ≡ min (length xs) (length ys)
+length_common [] _ = grind
+length_common (_ ∷ _) [] = grind
+length_common (_ ∷ xs) (_ ∷ ys) = grind (length_common xs ys)
+
+-- ---- A range
+
+has_map_front : (f : Bool → Bool) (n : ℕ) (bits : List Bool) (i : ℕ) → n ≤ length bits
+    → has (map f (take n bits) ++ drop n bits) i ≡ cond (ltb i n) (f (has bits i)) (has bits i)
+has_map_front _ zero _ _ _ = grind
+has_map_front _ (suc _) [] _ never = absurd omega
+has_map_front _ (suc _) (_ ∷ _) zero _ = grind
+has_map_front f (suc n) (_ ∷ bits) (suc i) fits = has_map_front f n bits i omega ∙ grind
+
+pub has_changed : (f : Bool → Bool) (start end : ℕ) (bits : List Bool) (i : ℕ)
+    → start ≤ end → end ≤ length bits
+    → has (changed f start end bits) i ≡ cond (inside start end i) (f (has bits i)) (has bits i)
+has_changed f zero end bits i _ fits =
+    let all : end - 0 ≡ end = omega in
+    ap (λ n. has (map f (take n bits) ++ drop end bits) i) all ∙ has_map_front f end bits i fits ∙ grind
+has_changed _ (suc _) zero _ _ never _ = absurd omega
+has_changed _ (suc _) (suc _) [] _ _ never = absurd omega
+has_changed _ (suc _) (suc _) (_ ∷ _) zero _ _ = grind
+has_changed f (suc start) (suc end) (x ∷ bits) (suc i) ordered fits =
+    let count : suc end - suc start ≡ end - start = omega in
+    let rest = has_changed f start end bits i omega omega in
+    ap (λ n. has (take start bits ++ map f (take n (drop start bits)) ++ drop end bits) i) count ∙ rest ∙ grind
+
+pub length_changed : (f : Bool → Bool) (start end : ℕ) (bits : List Bool)
+    → start ≤ end → end ≤ length bits → length (changed f start end bits) ≡ length bits
+length_changed f start end bits ordered fits = grind (lengths, length-map)
+
+-- ---- Words
+
+pub bit_beyond : (words : List ℕ) (i : ℕ) → 64 * length words ≤ i → bit words i ≡ false
+bit_beyond words i past =
+    let over : length words ≤ i / 64 = omega in
+    ap (λ w. test_bit w (i % 64)) (get_or-eq_default words 0 over) ∙ zero-test_bit (i % 64)
+
+pub bit_set : (words : List ℕ) (j w i : ℕ) → j < length words
+    → bit (set words j w) i ≡ cond (eqb (i / 64) j) (test_bit w (i % 64)) (bit words i)
+bit_set words j w i below =
+    let cases : (i / 64 ≡ j) ⊎ ((i / 64 < j) ⊎ (j < i / 64)) = omega in
+    elim cases [
+      | inl same ↦ grind (get_or-set_same words j w 0 below, same)
+      | inr (inl low) ↦ grind (get_or-set-ne words j (i / 64) w 0)
+      | inr (inr high) ↦ grind (get_or-set-ne words j (i / 64) w 0)
+    ]
+
+-- What `1 << k` gives.
+pub one_bit : (k i : ℕ) → k < 64 → test_bit (1 * 2 ^ k % 2 ^ 64) i ≡ eqb i k
+one_bit k i below = grind (digit_laws, test_bit-mod-two-pow 64 (1 * 2 ^ k) i, test_bit-two-pow k i)
+
+-- The bit at `k` of the word at `j`.
+pub bit_at : (words : List ℕ) (j k : ℕ) → k < 64 → bit words (64 * j + k) ≡ test_bit (get_or words j 0) k
+bit_at words j k small =
+    let word : (64 * j + k) / 64 ≡ j = omega in
+    let place : (64 * j + k) % 64 ≡ k = omega in
+    ap (λ at. test_bit (get_or words at 0) ((64 * j + k) % 64)) word ∙ ap (test_bit (get_or words j 0)) place
+
+pub got : {words : List ℕ} {j w : ℕ} → j < length words → get_elem? words j ≡ some w → get_or words j 0 ≡ w
+got {words = words} {j = j} {w = w} inside e =
+    some-injective (get_or words j 0) w (sym (get_elem?-eq-get_or words 0 inside) ∙ e)

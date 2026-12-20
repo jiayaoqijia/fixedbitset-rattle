@@ -1,0 +1,39 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the first number in `ones` or `zeroes` says of the set.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.fixedbitset.specs use first, numbers
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- It passes, and none before it does.
+abbrev pub IsFirst : (passes : ℕ → Bool) (start count at : ℕ) → Type 0
+IsFirst passes start count at =
+    start ≤ at × at < start + count × passes at ≡ true × ((i : ℕ) → start ≤ i → i < at → passes i ≡ false)
+
+pub is_first : (passes : ℕ → Bool) (start count at : ℕ) → first (numbers passes start count) ≡ some at
+    → IsFirst passes start count at
+is_first _ _ zero _ never = absurd (grind only (never))
+is_first passes start (suc count) at is = go (passes start) refl λ later. is_first passes (suc start) count at later
+  where
+    go : (b : Bool) → passes start ≡ b
+        → (first (numbers passes (suc start) count) ≡ some at → IsFirst passes (suc start) count at)
+        → IsFirst passes start (suc count) at
+    go true here _ =
+        let same : start ≡ at =
+                grind only (sym (ap (λ b. first (cond b [ start ] [] ++ numbers passes (suc start) count)) here) ∙ is) in
+        (omega only (same), omega only (same), ap passes (sym same) ∙ here, λ i low high. absurd (omega only (same, low, high)))
+    go false out rest =
+        let (low, high, passing, before) = rest
+                (sym (ap (λ b. first (cond b [ start ] [] ++ numbers passes (suc start) count)) out) ∙ is) in
+        (omega only (low), omega only (high), passing, λ i from until.
+          let cases : (i ≡ start) ⊎ (suc start ≤ i) = omega only (from) in
+          elim cases [
+            | inl same ↦ ap passes same ∙ out
+            | inr later ↦ before i later until
+          ])

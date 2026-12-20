@@ -1,0 +1,14 @@
+# Writes random runs of calls on a `FixedBitSet`, with what the Rust crate gives.
+[package]
+name = "oracle"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+fixedbitset = "=0.5.9"
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

@@ -1,0 +1,222 @@
+// Copyright 2026 The fixedbitset-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The traits that the Rust crate's `FixedBitSet` has too.
+
+use crate::FixedBitSet;
+use std::cmp::Ordering;
+use std::fmt::{self, Binary, Debug, Display, Formatter};
+use std::hash::{Hash, Hasher};
+use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Index};
+
+impl Default for FixedBitSet {
+    ghost is_default = { λ it. it ≡ [] };
+
+    #[inline]
+    fn default() -> FixedBitSet {
+        FixedBitSet::new()
+    }
+}
+
+impl Clone for FixedBitSet {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> FixedBitSet {
+        FixedBitSet { words: self.words.clone(), len: self.len }
+    }
+}
+
+/// Sets are equal if they are as long and have the same numbers.
+impl PartialEq for FixedBitSet {
+    ghost eq = { specs.cmp.list_eq specs.same };
+
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for FixedBitSet {}
+
+impl PartialOrd for FixedBitSet {
+    ghost partial_cmp = { λ x y. Some (specs.order x y) };
+
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The shorter set comes first. Two that are as long compare as what `as_slice` shows.
+impl Ord for FixedBitSet {
+    ghost cmp = { specs.order };
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.len.cmp(&other.len) {
+            Ordering::Equal => self.as_slice().cmp(&other.as_slice()),
+            unequal => unequal,
+        }
+    }
+}
+
+impl Hash for FixedBitSet {
+    ghost hash = { specs.hashed };
+
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.len.hash(state);
+        self.as_slice().hash(state);
+    }
+}
+
+/// This never panics: a number that there is no room for isn't in the set.
+impl Index<usize> for FixedBitSet {
+    type Output = bool;
+
+    ghost index_gives = { λ it bit result. result ≡ specs.has it bit };
+
+    #[inline]
+    fn index(&self, bit: usize) -> &bool {
+        if self.contains(bit) { &true } else { &false }
+    }
+}
+
+// ---- Showing
+
+impl FixedBitSet {
+    /// A `1` for each number that is in the set and a `0` for each that isn't, from 0 up.
+    fn digits(&self) -> String
+        ensures { result ≡ specs.digits self.now }
+    {
+        let len = self.len();
+        let mut text = String::with_capacity(len);
+        let mut i = 0;
+        while i < len {
+            text.push_str(if self.contains(i) { "1" } else { "0" });
+            i += 1;
+        }
+        text
+    }
+}
+
+/// It ignores the width. `{:#}` writes `0b` first.
+impl Display for FixedBitSet {
+    ghost shows = { λ it. Some (specs.fmt.exactly (specs.digits it)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if f.alternate() {
+            f.write_str("0b")?;
+        }
+        f.write_str(&self.digits())
+    }
+}
+
+/// The same as `Display`.
+impl Binary for FixedBitSet {
+    ghost shows = { λ it. Some (specs.fmt.exactly (specs.digits it)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
+/// The same as `Display`. The Rust crate's shows an address.
+impl Debug for FixedBitSet {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
+// ---- Operators
+
+/// What both have, with as much room as the shorter one.
+impl<'a> BitAnd<&'a FixedBitSet> for &'a FixedBitSet {
+    type Output = FixedBitSet;
+
+    ghost gives = { λ x y result. result ≡ specs.common x.now y.now };
+
+    fn bitand(self, other: &'a FixedBitSet) -> FixedBitSet {
+        let (short, long) = if self.len <= other.len { (self, other) } else { (other, self) };
+        let mut made = short.clone();
+        made.intersect_with(long);
+        made
+    }
+}
+
+/// What either has, with as much room as the longer one.
+impl<'a> BitOr<&'a FixedBitSet> for &'a FixedBitSet {
+    type Output = FixedBitSet;
+
+    ghost gives = { λ x y result. result ≡ specs.union x.now y.now };
+
+    fn bitor(self, other: &'a FixedBitSet) -> FixedBitSet {
+        let (short, long) = if self.len <= other.len { (self, other) } else { (other, self) };
+        let mut made = long.clone();
+        made.union_with(short);
+        made
+    }
+}
+
+/// What just one has, with as much room as the longer one.
+impl<'a> BitXor<&'a FixedBitSet> for &'a FixedBitSet {
+    type Output = FixedBitSet;
+
+    ghost gives = { λ x y result. result ≡ specs.symmetric_difference x.now y.now };
+
+    fn bitxor(self, other: &'a FixedBitSet) -> FixedBitSet {
+        let (short, long) = if self.len <= other.len { (self, other) } else { (other, self) };
+        let mut made = long.clone();
+        made.symmetric_difference_with(short);
+        made
+    }
+}
+
+/// `intersect_with`, so the length stays the same.
+impl BitAndAssign for FixedBitSet {
+    ghost gives = { λ x y after. after ≡ specs.intersection x y };
+
+    fn bitand_assign(&mut self, other: FixedBitSet) {
+        self.intersect_with(&other);
+    }
+}
+
+impl<'a> BitAndAssign<&'a FixedBitSet> for FixedBitSet {
+    ghost gives = { λ x y after. after ≡ specs.intersection x y.now };
+
+    fn bitand_assign(&mut self, other: &'a FixedBitSet) {
+        self.intersect_with(other);
+    }
+}
+
+/// `union_with`, so the set grows if the other is longer.
+impl BitOrAssign for FixedBitSet {
+    ghost gives = { λ x y after. after ≡ specs.union x y };
+
+    fn bitor_assign(&mut self, other: FixedBitSet) {
+        self.union_with(&other);
+    }
+}
+
+impl<'a> BitOrAssign<&'a FixedBitSet> for FixedBitSet {
+    ghost gives = { λ x y after. after ≡ specs.union x y.now };
+
+    fn bitor_assign(&mut self, other: &'a FixedBitSet) {
+        self.union_with(other);
+    }
+}
+
+/// `symmetric_difference_with`, so the set grows if the other is longer.
+impl BitXorAssign for FixedBitSet {
+    ghost gives = { λ x y after. after ≡ specs.symmetric_difference x y };
+
+    fn bitxor_assign(&mut self, other: FixedBitSet) {
+        self.symmetric_difference_with(&other);
+    }
+}
+
+impl<'a> BitXorAssign<&'a FixedBitSet> for FixedBitSet {
+    ghost gives = { λ x y after. after ≡ specs.symmetric_difference x y.now };
+
+    fn bitxor_assign(&mut self, other: &'a FixedBitSet) {
+        self.symmetric_difference_with(other);
+    }
+}

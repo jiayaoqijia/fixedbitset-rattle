@@ -1,0 +1,372 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The numbers that pass, and how a word at a time counts them or finds the next.
+mod Numbers where
+
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use count_ones
+from Rattle.fixedbitset.specs use has, is, numbers, those
+from Rattle.fixedbitset.specs.Words use inside
+from native.Bits use eq_of_test_bit-eq_of_lt, test_bit, test_bit-bit_or, test_bit_def, zero-bit_or, zero-test_bit
+from native.Bool use eqb, leb
+from native.List use length, length-append
+from native.Nat use mod-add-mod
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The mask picks the bits from `start` on, in the word at `j`.
+abbrev pub Masks : (mask start j : ℕ) → Type 0
+Masks mask start j = (i : ℕ) → i < 64 → test_bit mask i ≡ leb start (64 * j + i)
+
+-- The bits that pass, and that are in the range.
+abbrev pub within : (passes : ℕ → Bool) (start end : ℕ) → ℕ → Bool
+within passes start end i = passes i && inside start end i
+
+-- One number, if it passes.
+abbrev pub one : Bool → ℕ → List ℕ
+one b i = cond b [ i ] []
+
+pub numbers_same : (f g : ℕ → Bool) (start count : ℕ)
+    → ((i : ℕ) → start ≤ i → i < start + count → f i ≡ g i)
+    → numbers f start count ≡ numbers g start count
+numbers_same _ _ _ zero _ = refl
+numbers_same f g start (suc count) same =
+    let here : f start ≡ g start = same start omega omega in
+    let rest = numbers_same f g (suc start) count λ i low high. same i omega omega in
+    ap (λ b. one b start ++ numbers f (suc start) count) here ∙ ap (λ more. one (g start) start ++ more) rest
+
+pub numbers_append : (f : ℕ → Bool) (start a b : ℕ)
+    → numbers f start (a + b) ≡ numbers f start a ++ numbers f (start + a) b
+numbers_append f start zero b =
+    let same : zero + b ≡ b = omega in
+    let here : start ≡ start + zero = omega in
+    ap (numbers f start) same ∙ ap (λ s. numbers f s b) here
+numbers_append f start (suc a) b =
+    let count : suc a + b ≡ suc (a + b) = omega in
+    let next : suc start + a ≡ start + suc a = omega in
+    ap (numbers f start) count
+    ∙ ap (λ more. one (f start) start ++ more) (numbers_append f (suc start) a b)
+    ∙ sym (append_assoc (one (f start) start) (numbers f (suc start) a) (numbers f (suc start + a) b))
+    ∙ ap (λ s. numbers f start (suc a) ++ numbers f s b) next
+
+pub numbers_none : (f : ℕ → Bool) (start count : ℕ)
+    → ((i : ℕ) → start ≤ i → i < start + count → f i ≡ false)
+    → numbers f start count ≡ []
+numbers_none _ _ zero _ = refl
+numbers_none f start (suc count) none =
+    let here : f start ≡ false = none start omega omega in
+    ap (λ b. one b start ++ numbers f (suc start) count) here
+    ∙ numbers_none f (suc start) count λ i low high. none i omega omega
+
+-- What is in no list doesn't pass.
+pub none_of : (f : ℕ → Bool) (start count : ℕ) → length (numbers f start count) ≡ 0
+    → (i : ℕ) → start ≤ i → i < start + count → f i ≡ false
+none_of _ _ zero _ _ low high = absurd (omega (low, high))
+none_of f start (suc count) empty i low high =
+    go (f start) refl λ rest later. none_of f (suc start) count rest i later (omega only (high))
+  where
+    go : (b : Bool) → f start ≡ b
+        → (length (numbers f (suc start) count) ≡ 0 → suc start ≤ i → f i ≡ false)
+        → f i ≡ false
+    go true e _ =
+        let some : length (one true start ++ numbers f (suc start) count) ≡ 0 =
+                ap (λ b. length (one b start ++ numbers f (suc start) count)) (sym e) ∙ empty in
+        absurd (grind only (some, length-append (one true start) (numbers f (suc start) count)))
+    go false e rest =
+        let none : length (numbers f (suc start) count) ≡ 0 =
+                ap (λ b. length (one b start ++ numbers f (suc start) count)) (sym e) ∙ empty in
+        let cases : (i ≡ start) ⊎ (suc start ≤ i) = omega only (low) in
+        elim cases [ inl same ↦ ap f same ∙ e | inr later ↦ rest none later ]
+
+pub numbers_at_most : (f : ℕ → Bool) (start count : ℕ) → length (numbers f start count) ≤ count
+numbers_at_most _ _ zero = omega
+numbers_at_most f start (suc count) =
+    grind (length-append (one (f start) start) (numbers f (suc start) count), numbers_at_most f (suc start) count)
+
+-- Those that don't pass are the others.
+pub numbers_split : (f : ℕ → Bool) (start count : ℕ)
+    → length (numbers (λ i. not (f i)) start count) + length (numbers f start count) ≡ count
+numbers_split _ _ zero = refl
+numbers_split f start (suc count) =
+    grind (
+      length-append (one (f start) start) (numbers f (suc start) count),
+      length-append (one (not (f start)) start) (numbers (λ i. not (f i)) (suc start) count),
+      numbers_split f (suc start) count)
+
+pub numbers_shift : (f g : ℕ → Bool) (a b count : ℕ)
+    → ((i : ℕ) → i < count → f (a + i) ≡ g (b + i))
+    → length (numbers f a count) ≡ length (numbers g b count)
+numbers_shift _ _ _ _ zero _ = refl
+numbers_shift f g a b (suc count) same =
+    let here : f a ≡ g b =
+            let l : a ≡ a + 0 = omega in
+            let r : b + 0 ≡ b = omega in
+            ap f l ∙ same 0 omega ∙ ap g r in
+    let rest = numbers_shift f g (suc a) (suc b) count λ i below.
+            let l : suc a + i ≡ a + suc i = omega in
+            let r : suc b + i ≡ b + suc i = omega in
+            ap f l ∙ same (suc i) omega ∙ ap g (sym r) in
+    grind (
+      length-append (one (f a) a) (numbers f (suc a) count),
+      length-append (one (g b) b) (numbers g (suc b) count))
+
+-- What comes after the last that passes doesn't matter.
+pub numbers_until : (f : ℕ → Bool) (start few many : ℕ) → few ≤ many
+    → ((i : ℕ) → start + few ≤ i → f i ≡ false)
+    → numbers f start many ≡ numbers f start few
+numbers_until f start few many less none =
+    let parts : many ≡ few + (many - few) = omega in
+    ap (numbers f start) parts
+    ∙ numbers_append f start few (many - few)
+    ∙ ap (λ back. numbers f start few ++ back) (numbers_none f (start + few) (many - few) λ i low _. none i low)
+    ∙ append-nil (numbers f start few)
+
+-- ---- Taking one out
+
+abbrev pub Without : (f g : ℕ → Bool) (at : ℕ) → Type 0
+Without f g at = (i : ℕ) → g i ≡ (f i && not (eqb i at))
+
+apart : (f g : ℕ → Bool) (at start count : ℕ) → Without f g at
+    → ((i : ℕ) → start ≤ i → i < start + count → eqb i at ≡ false)
+    → numbers f start count ≡ numbers g start count
+apart f g at start count taken far =
+    numbers_same f g start count λ i low high. grind only (taken i, far i low high)
+
+around : (f : ℕ → Bool) (start count at : ℕ) → start ≤ at → at < start + count
+    → numbers f start count
+      ≡ numbers f start (at - start) ++ (one (f at) at ++ numbers f (suc at) (start + count - suc at))
+around f start count at low high =
+    let parts : count ≡ (at - start) + suc (start + count - suc at) = omega in
+    let here : start + (at - start) ≡ at = omega in
+    ap (numbers f start) parts
+    ∙ numbers_append f start (at - start) (suc (start + count - suc at))
+    ∙ ap (λ s. numbers f start (at - start) ++ numbers f s (suc (start + count - suc at))) here
+
+pub picks_first : (f g : ℕ → Bool) (start count at : ℕ) → start ≤ at → at < start + count → f at ≡ true
+    → ((i : ℕ) → start ≤ i → i < at → f i ≡ false) → Without f g at
+    → numbers f start count ≡ at ∷ numbers g start count
+picks_first f g start count at low high is none taken =
+    let rest = start + count - suc at in
+    let gone : g at ≡ false = grind only (taken at) in
+    let before : numbers f start (at - start) ≡ [] =
+            numbers_none f start (at - start) λ i l h. none i l (omega only (h, low)) in
+    let before' : numbers g start (at - start) ≡ [] =
+            sym (apart f g at start (at - start) taken λ i l h. grind only (h, low)) ∙ before in
+    let after : numbers f (suc at) rest ≡ numbers g (suc at) rest =
+            apart f g at (suc at) rest taken λ i l h. grind only (l) in
+    around f start count at low high
+    ∙ ap (λ front. front ++ (one (f at) at ++ numbers f (suc at) rest)) before
+    ∙ ap (λ b. one b at ++ numbers f (suc at) rest) is
+    ∙ ap (λ more. at ∷ more) after
+    ∙ sym (ap (λ more. at ∷ more)
+        (around g start count at low high
+          ∙ ap (λ front. front ++ (one (g at) at ++ numbers g (suc at) rest)) before'
+          ∙ ap (λ b. one b at ++ numbers g (suc at) rest) gone))
+
+pub picks_last : (f g : ℕ → Bool) (start count at : ℕ) → start ≤ at → at < start + count → f at ≡ true
+    → ((i : ℕ) → at < i → i < start + count → f i ≡ false) → Without f g at
+    → numbers f start count ≡ numbers g start count ++ [ at ]
+picks_last f g start count at low high is none taken =
+    let rest = start + count - suc at in
+    let gone : g at ≡ false = grind only (taken at) in
+    let before : numbers f start (at - start) ≡ numbers g start (at - start) =
+            apart f g at start (at - start) taken λ i l h. grind only (h, low) in
+    let after : numbers f (suc at) rest ≡ [] =
+            numbers_none f (suc at) rest λ i l h. none i l (omega only (h, high)) in
+    let after' : numbers g (suc at) rest ≡ [] =
+            sym (apart f g at (suc at) rest taken λ i l h. grind only (l)) ∙ after in
+    let whole : numbers g start count ≡ numbers g start (at - start) =
+            around g start count at low high
+            ∙ ap (λ b. numbers g start (at - start) ++ (one b at ++ numbers g (suc at) rest)) gone
+            ∙ ap (λ back. numbers g start (at - start) ++ back) after'
+            ∙ append-nil (numbers g start (at - start)) in
+    around f start count at low high
+    ∙ ap (λ back. numbers f start (at - start) ++ (one (f at) at ++ back)) after
+    ∙ ap (λ b. numbers f start (at - start) ++ (one b at ++ [])) is
+    ∙ ap (λ front. front ++ [ at ]) (before ∙ sym whole)
+
+-- ---- A range
+
+pub numbers_inside : (f : ℕ → Bool) (start end n : ℕ) → start ≤ end → end ≤ n
+    → numbers (within f start end) 0 n ≡ numbers f start (end - start)
+numbers_inside f start end n ordered fits =
+    let passes = within f start end in
+    let parts : n ≡ start + ((end - start) + (n - end)) = omega in
+    let until : start + (end - start) ≡ end = omega in
+    let before = numbers_none passes 0 start λ i _ high. grind in
+    let between = numbers_same passes f start (end - start) λ i low high. grind in
+    let after = numbers_none passes end (n - end) λ i low _. grind in
+    ap (numbers passes 0) parts
+    ∙ numbers_append passes 0 start ((end - start) + (n - end))
+    ∙ ap (λ front. front ++ numbers passes (0 + start) ((end - start) + (n - end))) before
+    ∙ ap (λ s. numbers passes s ((end - start) + (n - end))) (let same : 0 + start ≡ start = omega in same)
+    ∙ numbers_append passes start (end - start) (n - end)
+    ∙ ap (λ s. numbers passes start (end - start) ++ numbers passes s (n - end)) until
+    ∙ ap (λ back. numbers passes start (end - start) ++ back) after
+    ∙ append-nil (numbers passes start (end - start))
+    ∙ between
+
+-- ---- A word at a time
+
+pub popcount : (f : ℕ → Bool) (start w count : ℕ) → ((i : ℕ) → i < count → f (start + i) ≡ test_bit w i)
+    → length (numbers f start count) ≡ count_ones count w
+popcount _ _ _ zero _ = refl
+popcount f start w (suc count) same =
+    let split : suc count ≡ count + 1 = omega in
+    let last : f (start + count) ≡ eqb (w / 2 ^ count % 2) 1 = same count omega ∙ test_bit_def w count in
+    let rest = popcount f start w count λ i below. same i omega in
+    ap (λ c. length (numbers f start c)) split
+    ∙ ap length (numbers_append f start count 1)
+    ∙ length-append (numbers f start count) (numbers f (start + count) 1)
+    ∙ grind (last, rest)
+
+block : (f : ℕ → Bool) (i : ℕ)
+    → numbers f 0 (64 * (i + 1)) ≡ numbers f 0 (64 * i) ++ numbers f (64 * i) 64
+block f i =
+    let parts : 64 * (i + 1) ≡ 64 * i + 64 = omega in
+    let here : 0 + 64 * i ≡ 64 * i = omega in
+    ap (numbers f 0) parts
+    ∙ numbers_append f 0 (64 * i) 64
+    ∙ ap (λ s. numbers f 0 (64 * i) ++ numbers f s 64) here
+
+pub count_step : (f : ℕ → Bool) (i w sum : ℕ)
+    → sum ≡ length (numbers f 0 (64 * i)) % 2 ^ 64
+    → ((k : ℕ) → k < 64 → f (64 * i + k) ≡ test_bit w k)
+    → (sum + count_ones 64 w) % 2 ^ 64 ≡ length (numbers f 0 (64 * (i + 1))) % 2 ^ 64
+count_step f i w sum so_far same =
+    let before = numbers f 0 (64 * i) in
+    let more = numbers f (64 * i) 64 in
+    let counted : length more ≡ count_ones 64 w = popcount f (64 * i) w 64 same in
+    let joined : length (numbers f 0 (64 * (i + 1))) ≡ length before + length more =
+            ap length (block f i) ∙ length-append before more in
+    ap (λ s. (s + count_ones 64 w) % 2 ^ 64) so_far
+    ∙ mod-add-mod (length before) (2 ^ 64) (count_ones 64 w)
+    ∙ ap (λ c. (length before + c) % 2 ^ 64) (sym counted)
+    ∙ ap (λ c. c % 2 ^ 64) (sym joined)
+
+-- A word with no bit set is 0.
+pub empty_word : (w : ℕ) → w < 2 ^ 64 → ((k : ℕ) → k < 64 → test_bit w k ≡ false) → w ≡ 0
+empty_word w small none =
+    eq_of_test_bit-eq_of_lt 64 w 0 small omega λ k below. none k below ∙ sym (zero-test_bit k)
+
+-- ---- Several words, of which one knows whether a bit is set in any
+
+pub no_length : {A : Type 0} (xs : List A) → eqb (length xs) 0 ≡ true → xs ≡ []
+no_length [] _ = refl
+no_length (_ ∷ _) never = absurd (grind only (never))
+
+pub some_more : (f : ℕ → Bool) (a b : ℕ) → a ≤ b
+    → eqb (length (numbers f 0 a)) 0 ≡ false → eqb (length (numbers f 0 b)) 0 ≡ false
+some_more f a b ordered some =
+    let parts : a + (b - a) ≡ b = omega in
+    let longer : length (numbers f 0 b) ≡ length (numbers f 0 a) + length (numbers f (0 + a) (b - a)) =
+            ap (λ n. length (numbers f 0 n)) (sym parts)
+            ∙ ap length (numbers_append f 0 a (b - a))
+            ∙ length-append (numbers f 0 a) (numbers f (0 + a) (b - a)) in
+    grind only (some, longer)
+
+zero_or_not : (n : ℕ) → (n ≡ 0) ⊎ (n ≡ 0 → ⊥)
+zero_or_not zero = inl refl
+zero_or_not (suc _) = inr λ e. absurd (omega e)
+
+-- A word is 0 if none of its numbers pass.
+pub word_none : (f : ℕ → Bool) (j w : ℕ) → w < 2 ^ 64 → ((k : ℕ) → k < 64 → f (64 * j + k) ≡ test_bit w k)
+    → eqb w 0 ≡ eqb (length (numbers f (64 * j) 64)) 0
+word_none f j w small same = go (zero_or_not w)
+  where
+    go : (w ≡ 0) ⊎ (w ≡ 0 → ⊥) → eqb w 0 ≡ eqb (length (numbers f (64 * j) 64)) 0
+    go (inl is) =
+        let none : numbers f (64 * j) 64 ≡ [] = numbers_none f (64 * j) 64 λ i low high.
+                let at : 64 * j + (i - 64 * j) ≡ i = omega in
+                ap f (sym at) ∙ same (i - 64 * j) omega ∙ ap (λ v. test_bit v (i - 64 * j)) is
+                ∙ zero-test_bit (i - 64 * j) in
+        ap (λ n. eqb n 0) is ∙ ap (λ l. eqb (length l) 0) (sym none)
+    go (inr set) = counted (length (numbers f (64 * j) 64)) refl
+      where
+        counted : (c : ℕ) → length (numbers f (64 * j) 64) ≡ c → eqb w 0 ≡ eqb (length (numbers f (64 * j) 64)) 0
+        counted zero e =
+            absurd (set (empty_word w small λ k high. sym (same k high) ∙ none_of f (64 * j) 64 e (64 * j + k) omega omega))
+        counted (suc _) e = grind only (set, e)
+
+either_zero : (a b : ℕ) → a < 2 ^ 64 → eqb (bit_or a b) 0 ≡ (eqb a 0 && eqb b 0)
+either_zero a b small = go (zero_or_not a) (zero_or_not (bit_or a b))
+  where
+    go : (a ≡ 0) ⊎ (a ≡ 0 → ⊥) → (bit_or a b ≡ 0) ⊎ (bit_or a b ≡ 0 → ⊥) → eqb (bit_or a b) 0 ≡ (eqb a 0 && eqb b 0)
+    go (inl is) _ = ap (λ n. eqb (bit_or n b) 0) is ∙ ap (λ n. eqb n 0) (zero-bit_or b) ∙ ap (λ n. eqb n 0 && eqb b 0) (sym is)
+    go (inr set) (inl none) = absurd (set (empty_word a small λ k _.
+        left_false (test_bit a k) (test_bit b k)
+          (sym (test_bit-bit_or a b k) ∙ ap (λ v. test_bit v k) none ∙ zero-test_bit k)))
+      where
+        left_false : (x y : Bool) → (x || y) ≡ false → x ≡ false
+        left_false true _ never = absurd (grind only (never))
+        left_false false _ _ = refl
+    go (inr set) (inr some) = grind only (set, some)
+
+-- `any` knows of `i` words from the one at `s` on, and then also of the next.
+pub any_step : (f : ℕ → Bool) (s i any w : ℕ) → any < 2 ^ 64 → w < 2 ^ 64
+    → eqb any 0 ≡ eqb (length (numbers f (64 * s) (64 * i))) 0
+    → ((k : ℕ) → k < 64 → f (64 * (s + i) + k) ≡ test_bit w k)
+    → eqb (bit_or any w) 0 ≡ eqb (length (numbers f (64 * s) (64 * (i + 1)))) 0
+any_step f s i any w small_any small so_far same =
+    let before = numbers f (64 * s) (64 * i) in
+    let more = numbers f (64 * (s + i)) 64 in
+    let parts : 64 * (i + 1) ≡ 64 * i + 64 = omega in
+    let from : 64 * s + 64 * i ≡ 64 * (s + i) = omega in
+    let joined : length (numbers f (64 * s) (64 * (i + 1))) ≡ length before + length more =
+            ap (λ n. length (numbers f (64 * s) n)) parts
+            ∙ ap length (numbers_append f (64 * s) (64 * i) 64)
+            ∙ length-append before (numbers f (64 * s + 64 * i) 64)
+            ∙ ap (λ a. length before + length (numbers f a 64)) from in
+    either_zero any w small_any
+    ∙ ap (λ b. b && eqb w 0) so_far
+    ∙ ap (λ b. eqb (length before) 0 && b) (word_none f (s + i) w small same)
+    ∙ both_none (length before) (length more)
+    ∙ ap (λ n. eqb n 0) (sym joined)
+  where
+    both_none : (m n : ℕ) → (eqb m 0 && eqb n 0) ≡ eqb (m + n) 0
+    both_none zero n = ap (λ m. eqb m 0) (let same : n ≡ 0 + n = omega in same)
+    both_none (suc m) n = grind
+
+-- `c` more words, and one.
+pub words_more : (f : ℕ → Bool) (a c : ℕ) → numbers f 0 (64 * a) ≡ []
+    → eqb (length (numbers f (64 * a) (64 * c))) 0 ≡ eqb (length (numbers f 0 (64 * (a + c)))) 0
+words_more f a c none =
+    let parts : 64 * a + 64 * c ≡ 64 * (a + c) = omega in
+    let from : 0 + 64 * a ≡ 64 * a = omega in
+    ap (λ l. eqb (length l) 0)
+      (ap (λ s. numbers f s (64 * c)) (sym from)
+        ∙ ap (λ front. front ++ numbers f (0 + 64 * a) (64 * c)) (sym none)
+        ∙ sym (numbers_append f 0 (64 * a) (64 * c))
+        ∙ ap (numbers f 0) parts)
+
+pub word_next : (f : ℕ → Bool) (j w : ℕ) → w < 2 ^ 64 → numbers f 0 (64 * j) ≡ []
+    → ((k : ℕ) → k < 64 → f (64 * j + k) ≡ test_bit w k)
+    → eqb w 0 ≡ eqb (length (numbers f 0 (64 * (j + 1)))) 0
+word_next f j w small none same =
+    word_none f j w small same ∙ words_more f j 1 none
+
+-- ---- Two sets
+
+-- Those that another set has, or those that it hasn't.
+abbrev pub picked_of : (other : List Bool) (wanted : Bool) → List ℕ → List ℕ
+picked_of other wanted = those λ i. is (has other i) wanted
+
+pub those_append : (p : ℕ → Bool) (xs ys : List ℕ) → those p (xs ++ ys) ≡ those p xs ++ those p ys
+those_append _ [] _ = refl
+those_append p (x ∷ xs) ys =
+    ap (λ rest. one (p x) x ++ rest) (those_append p xs ys) ∙ sym (append_assoc (one (p x) x) (those p xs) (those p ys))
+
+pub those_numbers : (p f : ℕ → Bool) (start count : ℕ)
+    → those p (numbers f start count) ≡ numbers (λ i. f i && p i) start count
+those_numbers _ _ _ zero = refl
+those_numbers p f start (suc count) =
+    those_append p (one (f start) start) (numbers f (suc start) count)
+    ∙ ap (λ front. front ++ those p (numbers f (suc start) count)) (here (f start))
+    ∙ ap (λ rest. one (f start && p start) start ++ rest) (those_numbers p f (suc start) count)
+  where
+    here : (b : Bool) → those p (one b start) ≡ one (b && p start) start
+    here true = append-nil (one (p start) start)
+    here false = refl

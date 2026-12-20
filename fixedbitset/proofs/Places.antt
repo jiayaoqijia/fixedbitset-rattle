@@ -1,0 +1,119 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The lowest and the highest bit that is set in a word.
+from RattleGenerated.Prelude use ThisTarget
+mod Places {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_xor, log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.fixedbitset.crate.needs {𝓁} as needs
+from Rattle.fixedbitset.specs.Lemmas.Bits use one_bit
+from native.Bits use
+    log2_self-le, lt-log2_self, test_bit, test_bit-bit_and, test_bit-bit_xor, test_bit-mod-two-pow,
+    test_bit-mul-two-pow-add_of_le, test_bit-suc, test_bit_def, test_bit_of_lt-two-pow, two-pow-pos, zero-test_bit
+from native.Bool use eqb
+from native.Nat use pow-suc
+from std.Bool use false, not, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+below_lowest : (w p i : ℕ) → w % 2 ^ p ≡ 0 → i < p → test_bit w i ≡ false
+below_lowest w p i zeros low =
+    let masked = test_bit-mod-two-pow p w i in
+    let none = ap (λ x. test_bit x i) zeros ∙ zero-test_bit i in
+    grind only (masked, none, low)
+
+-- An odd number and the even one before it agree past the lowest bit.
+odd_even : (m i : ℕ) → m % 2 ≡ 1 → 0 < i → test_bit (m - 1) i ≡ test_bit m i
+odd_even m zero _ low = absurd (omega only (low))
+odd_even m (suc i) odd _ =
+    let half : (m - 1) / 2 ≡ m / 2 = omega only (odd) in
+    test_bit-suc (m - 1) i ∙ ap (λ x. test_bit x i) half ∙ sym (test_bit-suc m i)
+
+without_lowest : (w p i : ℕ) → w % 2 ^ p ≡ 0 → w / 2 ^ p % 2 ≡ 1
+    → test_bit (bit_and w (w - 1)) i ≡ (test_bit w i && not (eqb i p))
+without_lowest w p i zeros odd =
+    let unit = 2 ^ p in
+    let m = w / 2 ^ p in
+    let positive : 0 < unit = two-pow-pos p in
+    let whole : w ≡ m * unit + 0 = grind only (zeros, positive) in
+    let less : w - 1 ≡ (m - 1) * unit + (unit - 1) = grind only (whole, odd, positive) in
+    let cases : (i < p) ⊎ (i ≡ p) ⊎ (p < i) = omega in
+    let joined = test_bit-bit_and w (w - 1) i in
+    elim cases [
+      | inl low ↦ grind only (joined, below_lowest w p i zeros low)
+      | inr (inl same) ↦
+          let gone : test_bit (w - 1) i ≡ false =
+                  ap (λ x. test_bit x i) less
+                  ∙ test_bit-mul-two-pow-add_of_le p (m - 1) (unit - 1) i (omega only (positive)) (omega only (same))
+                  ∙ ap (test_bit (m - 1)) (let z : i - p ≡ 0 = omega only (same) in z)
+                  ∙ test_bit_def (m - 1) 0
+                  ∙ (let even : (m - 1) / 2 ^ 0 % 2 ≡ 0 = omega only (odd) in ap (λ r. eqb r 1) even) in
+          grind only (joined, gone, same)
+      | inr (inr high) ↦
+          let kept : test_bit (w - 1) i ≡ test_bit w i =
+                  ap (λ x. test_bit x i) less
+                  ∙ test_bit-mul-two-pow-add_of_le p (m - 1) (unit - 1) i (omega only (positive)) (omega only (high))
+                  ∙ odd_even m (i - p) odd (omega only (high))
+                  ∙ sym (test_bit-mul-two-pow-add_of_le p m 0 i positive (omega only (high)))
+                  ∙ ap (λ x. test_bit x i) (sym whole) in
+          grind only (joined, kept, high)
+    ]
+
+pub ones-take_lowest-returns-clause-took : needs.ones-take_lowest-returns-clause-took-goal
+ones-take_lowest-returns-clause-took known =
+    let w = known.args.word.old in
+    let place = known.place.result in
+    let count = known.trailing_zeros.ensures.value in
+    let is = known.place.is in
+    let set = count.below_one known.requires in
+    let zeros : w % 2 ^ place ≡ 0 = ap (λ p. w % 2 ^ p) is ∙ count.zeros in
+    let odd : w / 2 ^ place % 2 ≡ 1 = ap (λ p. w / 2 ^ p % 2) is ∙ set.1 in
+    (omega only (set.0, is), test_bit_def w place ∙ ap (λ r. eqb r 1) odd, λ i.
+      ap (λ x. test_bit x i) known.end-word ∙ without_lowest w place i zeros odd)
+
+pub ones-take_lowest-returns-clause-lowest : needs.ones-take_lowest-returns-clause-lowest-goal
+ones-take_lowest-returns-clause-lowest known i low =
+    let w = known.args.word.old in
+    below_lowest w known.place.result i (ap (λ p. w % 2 ^ p) known.place.is ∙ known.trailing_zeros.ensures.value.zeros) low
+
+from_log : (w p count : ℕ) → 0 < w → p ≡ 63 - count → log2 w + 1 + count ≡ 64 → p ≡ log2 w × p < 64
+from_log w p count _ is above = (omega only (is, above), omega only (is, above))
+
+top_set : (w : ℕ) → 0 < w → test_bit w (log2 w) ≡ true
+top_set w positive =
+    let unit = 2 ^ log2 w in
+    let low = log2_self-le w positive in
+    let high = lt-log2_self w in
+    let twice = pow-suc 2 (log2 w) in
+    let one_time : w / unit ≡ 1 = grind only (low, high, twice, two-pow-pos (log2 w)) in
+    test_bit_def w (log2 w) ∙ ap (λ q. eqb (q % 2) 1) one_time
+
+above_top : (w i : ℕ) → log2 w < i → test_bit w i ≡ false
+above_top w i high = test_bit_of_lt-two-pow (suc (log2 w)) w i (lt-log2_self w) (omega only (high))
+
+pub ones-take_highest-returns-clause-took : needs.ones-take_highest-returns-clause-took-goal
+ones-take_highest-returns-clause-took known =
+    let w = known.args.word.old in
+    let place = known.place.result in
+    let is = from_log w place known.leading_zeros.result known.requires known.place.is
+            (known.leading_zeros.ensures.value.above_one known.requires) in
+    let set : test_bit w place ≡ true = ap (test_bit w) is.0 ∙ top_set w known.requires in
+    (is.1, set, λ i.
+      let mask : test_bit (1 * 2 ^ place % 2 ^ 64) i ≡ eqb i place = one_bit place i is.1 in
+      let flipped =
+              ap (λ x. test_bit x i) known.end-word
+              ∙ ap (λ m. test_bit (bit_xor w (1 * 2 ^ place % m)) i) known.wide_words.address_space
+              ∙ test_bit-bit_xor w (1 * 2 ^ place % 2 ^ 64) i in
+      let cases : (i ≡ place) ⊎ (eqb i place ≡ false) = grind in
+      elim cases [
+        | inl same ↦ grind only (flipped, mask, set, ap (test_bit w) same, same)
+        | inr other ↦ grind only (flipped, mask, other)
+      ])
+
+pub ones-take_highest-returns-clause-highest : needs.ones-take_highest-returns-clause-highest-goal
+ones-take_highest-returns-clause-highest known i high =
+    let w = known.args.word.old in
+    let is = from_log w known.place.result known.leading_zeros.result known.requires known.place.is
+            (known.leading_zeros.ensures.value.above_one known.requires) in
+    above_top w i (omega only (is.0, high))

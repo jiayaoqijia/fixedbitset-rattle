@@ -1,0 +1,48 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst
+use Rattle.example.crate.needs {𝓁} as needs
+from Rattle.example.specs use is_first_free
+from Rattle.fixedbitset.specs use first, has, zeroes
+from Rattle.fixedbitset.specs.Lemmas.Finding use is_first
+from native.List use length
+from std.Bool use Bool, false, not, true
+from std.List use List, ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+was_not : (b : Bool) → not b ≡ true → b ≡ false
+was_not true never = absurd (grind only (never))
+was_not false _ = grind
+
+was : (b : Bool) → not b ≡ false → b ≡ true
+was true _ = grind
+was false never = absurd (grind only (never))
+
+-- What the iterator gives first is the first free seat.
+free : (taken : List Bool) (seat : ℕ) (left : List ℕ) → zeroes taken ≡ seat ∷ left → is_first_free seat taken
+free taken seat left is =
+    let (_, inside, here, before) = is_first (λ i. not (has taken i)) 0 (length taken) seat (ap first is) in
+    (omega only (inside), was_not (has taken seat) here, λ i early. was (has taken i) (before i omega early))
+
+pub book-insert-allowed : needs.book-insert-allowed-goal
+book-insert-allowed known outside =
+    let gave = subst (λ it. Lifted YieldsFirst known.zeroes.result it known.borrow-next.new) known.in_ok-seat.is
+            known.next-seat.ensures.value in
+    let seat = free known.args.taken.old known.in_ok-seat.field-0 known.borrow-next.new
+            (sym known.zeroes.ensures.value ∙ gave.lower) in
+    absurd (omega only (seat.0, outside))
+
+pub book-returns : needs.book-returns-goal
+book-returns known =
+    let gave = subst (λ it. Lifted YieldsFirst known.zeroes.result it known.borrow-next.new) known.in_ok-seat.is
+            known.next-seat.ensures.value in
+    (free known.args.taken.old known.in_ok-seat.field-0 known.borrow-next.new
+        (sym known.zeroes.ensures.value ∙ gave.lower),
+      known.insert.ensures.value)

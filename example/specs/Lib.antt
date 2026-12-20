@@ -1,0 +1,15 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub use Rattle.fixedbitset.specs as bits
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Path use ◌≡◌
+
+-- There is such a seat, it is free, and all before it are taken.
+abbrev pub is_first_free : (seat : ℕ) → List Bool → Type 0
+is_first_free seat taken =
+    seat < length taken × bits.has taken seat ≡ false × ((i : ℕ) → i < seat → bits.has taken i ≡ true)

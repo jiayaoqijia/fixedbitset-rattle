@@ -1,0 +1,152 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the iterators over two sets.
+from RattleGenerated.Prelude use ThisTarget
+mod Chains {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Iterator use YieldsLast
+use Rattle.fixedbitset.crate.needs {𝓁} as needs
+from Rattle.fixedbitset.specs.Lemmas.Bits use has_difference, has_intersection, length_difference, length_intersection
+from Rattle.fixedbitset.crate.proofs.Numbers use numbers_same, those_append, those_numbers
+from Rattle.fixedbitset.specs use difference, has, intersection, is, numbers, ones, those
+from RattleGenerated.Logic.Constants {𝓁} use bool_parameter
+from native.List use length
+from std.Bool use Bool, beq, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Picking from the numbers of a set is what the bits of both say.
+picked : (p : ℕ → Bool) (xs result : List Bool) → length result ≡ length xs
+    → ((i : ℕ) → has result i ≡ (has xs i && p i)) → those p (ones xs) ≡ ones result
+picked p xs result size each =
+    those_numbers p (has xs) 0 (length xs)
+    ∙ numbers_same (λ i. has xs i && p i) (has result) 0 (length xs) (λ i _ _. sym (each i))
+    ∙ ap (numbers (has result) 0) (sym size)
+
+pub sets-impl-FixedBitSet-intersection-returns : needs.sets-impl-FixedBitSet-intersection-returns-goal
+sets-impl-FixedBitSet-intersection-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    ap (those (has ys)) known.ones.ensures.value
+    ∙ picked (has ys) xs (intersection xs ys) (length_intersection xs ys) (has_intersection xs ys)
+
+pub sets-impl-FixedBitSet-difference-returns : needs.sets-impl-FixedBitSet-difference-returns-goal
+sets-impl-FixedBitSet-difference-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    ap (those λ i. not (has ys i)) known.ones.ensures.value
+    ∙ picked (λ i. not (has ys i)) xs (difference xs ys) (length_difference xs ys) (has_difference xs ys)
+
+-- The last of two lists is the last of the second, or of the first if the second is empty.
+from_second : (xs ys ys' : List ℕ) (x : ℕ) → YieldsLast ys (some x) ys'
+    → (value : Option ℕ) (left : List ℕ) → value ≡ some x → left ≡ xs
+    → YieldsLast (xs ++ ys) value (left ++ ys')
+from_second xs ys ys' x is value left gives same =
+    subst (λ it. YieldsLast (xs ++ ys) it (left ++ ys')) (sym gives)
+      (ap (λ back. xs ++ back) is ∙ sym (append_assoc xs ys' [ x ]) ∙ ap (λ front. (front ++ ys') ++ [ x ]) (sym same))
+
+from_first : (xs ys ys' xs' : List ℕ) (more : Option ℕ) → YieldsLast ys none ys' → YieldsLast xs more xs'
+    → (value : Option ℕ) (left : List ℕ) → value ≡ more → left ≡ xs'
+    → YieldsLast (xs ++ ys) value (left ++ ys')
+from_first xs ys ys' xs' more (empty, empty') rest value left gives same =
+    let before : xs ++ ys ≡ xs = ap (λ back. xs ++ back) empty ∙ append-nil xs in
+    let after : left ++ ys' ≡ xs' = ap (λ back. left ++ back) empty' ∙ append-nil left ∙ same in
+    subst (λ it. YieldsLast (xs ++ ys) it (left ++ ys')) (sym gives)
+      (subst (λ it. YieldsLast it more (left ++ ys')) (sym before)
+        (subst (λ it. YieldsLast xs more it) (sym after) rest))
+
+-- The last one is among those if it passes.
+last_passes : (p : ℕ → Bool) (before after : List ℕ) (x : ℕ) → before ≡ after ++ [ x ] → p x ≡ true
+    → those p before ≡ those p after ++ [ x ]
+last_passes p before after x is yes_now =
+    ap (those p) is ∙ those_append p after [ x ] ∙ ap (λ b. those p after ++ (cond b [ x ] [] ++ [])) yes_now
+
+last_fails : (p : ℕ → Bool) (before after : List ℕ) (x : ℕ) → before ≡ after ++ [ x ] → p x ≡ false
+    → those p after ≡ those p before
+last_fails p before after x is no_now =
+    sym (ap (those p) is ∙ those_append p after [ x ]
+      ∙ ap (λ b. those p after ++ (cond b [ x ] [] ++ [])) no_now ∙ append-nil (those p after))
+
+same_as : (b wanted : Bool) → beq b wanted ≡ is b wanted
+same_as true true = refl
+same_as true false = refl
+same_as false true = refl
+same_as false false = refl
+
+pub sets-impl-Among-a-IN-next_back-returns-then-contains-clause-last :
+    needs.sets-impl-Among-a-IN-next_back-returns-then-contains-clause-last-goal
+sets-impl-Among-a-IN-next_back-returns-then-contains-clause-last g known =
+    let wanted = bool_parameter g.IN in
+    let other = known.args.self.old.other.now in
+    let p : ℕ → Bool = λ i. is (has other i) wanted in
+    let x = known.in-Some.field-0 in
+    let step = subst (λ it. YieldsLast known.loop-self.self-numbers it known.borrow-next_back.new) known.in-Some.is
+            known.next_back.ensures.value.lower in
+    let passes : p x ≡ true =
+            ap (λ b. is b wanted) (sym known.contains.ensures.value)
+            ∙ sym (same_as known.contains.result wanted) ∙ known.if-contains.is in
+    sym known.loop-self.invariant.1
+    ∙ last_passes p known.loop-self.self-numbers known.borrow-next_back.new x step passes
+    ∙ ap (λ it. those p it.numbers ++ [ x ]) (sym known.end-self)
+
+pub sets-impl-Among-a-IN-next_back-loop-self-preserved : needs.sets-impl-Among-a-IN-next_back-loop-self-preserved-goal
+sets-impl-Among-a-IN-next_back-loop-self-preserved g known =
+    let wanted = bool_parameter g.IN in
+    let other = known.args.self.old.other.now in
+    let p : ℕ → Bool = λ i. is (has other i) wanted in
+    let x = known.in-Some.field-0 in
+    let step = subst (λ it. YieldsLast known.loop-self.self-numbers it known.borrow-next_back.new) known.in-Some.is
+            known.next_back.ensures.value.lower in
+    let fails : p x ≡ false =
+            ap (λ b. is b wanted) (sym known.contains.ensures.value)
+            ∙ sym (same_as known.contains.result wanted) ∙ known.if-contains.is in
+    (known.loop-self.invariant.0,
+      last_fails p known.loop-self.self-numbers known.borrow-next_back.new x step fails ∙ known.loop-self.invariant.1)
+
+pub sets-impl-DoubleEndedIterator-for-SymmetricDifference-a-next_back-returns :
+    needs.sets-impl-DoubleEndedIterator-for-SymmetricDifference-a-next_back-returns-goal
+sets-impl-DoubleEndedIterator-for-SymmetricDifference-a-next_back-returns known =
+    let xs = known.fields_of-self!.ours in
+    let ys = known.fields_of-self!.theirs in
+    let ys' = known.borrow-next_back.new in
+    let left = known.match-next_back.self!-ours in
+    let value = known.match-next_back.value in
+    let step = known.next_back.ensures.value.lower in
+    let is : YieldsLast (xs ++ ys) value (left ++ ys') = elim known.match-next_back.branch [
+      | inl way ↦
+          from_second xs ys ys' way.in-Some.field-0
+            (subst (λ it. YieldsLast ys it ys') way.in-Some.is step) value left way.value-is way.self!-ours-is
+      | inr way ↦
+          from_first xs ys ys' way.borrow-next_back-in-None.new way.next_back-in-None.result
+            (subst (λ it. YieldsLast ys it ys') way.in-None.is step) way.next_back-in-None.ensures.value.lower
+            value left way.value-is way.self!-ours-is
+    ] in
+    record { lower =
+      subst (λ it. YieldsLast it value known.args.self!.new) (sym known.fields_of-self!.is)
+        (subst (λ it. YieldsLast (xs ++ ys) value it) (sym known.end-self!) is) }
+
+pub sets-impl-DoubleEndedIterator-for-Union-a-next_back-returns :
+    needs.sets-impl-DoubleEndedIterator-for-Union-a-next_back-returns-goal
+sets-impl-DoubleEndedIterator-for-Union-a-next_back-returns known =
+    let xs = known.fields_of-self!.ours in
+    let ys = known.fields_of-self!.theirs in
+    let ys' = known.borrow-next_back.new in
+    let left = known.match-next_back.self!-ours in
+    let value = known.match-next_back.value in
+    let step = known.next_back.ensures.value.lower in
+    let is : YieldsLast (xs ++ ys) value (left ++ ys') = elim known.match-next_back.branch [
+      | inl way ↦
+          from_second xs ys ys' way.in-Some.field-0
+            (subst (λ it. YieldsLast ys it ys') way.in-Some.is step) value left way.value-is way.self!-ours-is
+      | inr way ↦
+          from_first xs ys ys' way.borrow-next_back-in-None.new way.next_back-in-None.result
+            (subst (λ it. YieldsLast ys it ys') way.in-None.is step) way.next_back-in-None.ensures.value.lower
+            value left way.value-is way.self!-ours-is
+    ] in
+    record { lower =
+      subst (λ it. YieldsLast it value known.args.self!.new) (sym known.fields_of-self!.is)
+        (subst (λ it. YieldsLast (xs ++ ys) value it) (sym known.end-self!) is) }

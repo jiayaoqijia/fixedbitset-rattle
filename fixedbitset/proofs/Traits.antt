@@ -1,0 +1,211 @@
+-- Copyright 2026 The fixedbitset-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the traits.
+from RattleGenerated.Prelude use ThisTarget
+mod Traits {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use and_then, is_eq, list_cmp, list_eq, nat_cmp
+from Rattle.core.specs.Traits.Hash use unsigned
+use Rattle.core.specs.Traits.Hash as hashes
+use Rattle.fixedbitset.crate.needs {𝓁} as needs
+from Rattle.fixedbitset.crate.proofs.Words use held
+from Rattle.fixedbitset.specs use common, digits, has, intersection, same, symmetric_difference, union
+from Rattle.fixedbitset.specs.Lemmas.Order use
+    agree, equal_itself, nats_equal_themselves, same_bits, same_nats, same_words
+from Rattle.fixedbitset.specs.Words use words_of
+from native.List use length, take, take_of_length-le
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Comparing
+
+pub traits-impl-PartialEq-for-FixedBitSet-eq-returns : needs.traits-impl-PartialEq-for-FixedBitSet-eq-returns-goal
+traits-impl-PartialEq-for-FixedBitSet-eq-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    elim known.after-if-len-len.branch [
+      | inl way ↦
+          let words : words_of xs ≡ words_of ys =
+                  sym way.as_slice.ensures.value
+                  ∙ same_nats way.as_slice.result.now way.as_slice-then-len-len.result.now
+                      (sym way.eq.ensures.value ∙ way.if-eq.is)
+                  ∙ way.as_slice-then-len-len.ensures.value in
+          let is : xs ≡ ys = same_words xs ys (omega only (one.1, other.1, way.if-len-len.is)) words in
+          way.value-is ∙ sym (ap (list_eq same xs) (sym is) ∙ equal_itself xs)
+      | inr way ↦
+          way.value-is ∙ agree false (list_eq same xs ys) (λ never. absurd (grind only (never))) λ equal.
+            let is : xs ≡ ys = same_bits xs ys equal in
+            elim way.not-then-len-len.branch [
+              | inl sizes ↦ absurd (sizes.if-len-len.is (omega only (one.1, other.1, ap length is)))
+              | inr words ↦
+                  let slices : words.as_slice.result.now ≡ words.as_slice-then-len-len.result.now =
+                          words.as_slice.ensures.value ∙ ap words_of is ∙ sym words.as_slice-then-len-len.ensures.value in
+                  sym words.if-eq.is ∙ words.eq.ensures.value
+                  ∙ ap (list_eq (λ x y. is_eq (nat_cmp x y)) words.as_slice.result.now) (sym slices)
+                  ∙ nats_equal_themselves words.as_slice.result.now
+            ]
+    ]
+
+pub traits-impl-Ord-for-FixedBitSet-cmp-returns : needs.traits-impl-Ord-for-FixedBitSet-cmp-returns-goal
+traits-impl-Ord-for-FixedBitSet-cmp-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let words = list_cmp nat_cmp (words_of xs) (words_of ys) in
+    let sizes : nat_cmp (length xs) (length ys) ≡ known.cmp.result =
+            ap (nat_cmp (length xs)) other.1 ∙ ap (λ n. nat_cmp n known.fields_of-other.len) one.1
+            ∙ sym known.cmp.ensures.value in
+    elim known.match-cmp.branch [
+      | inl way ↦
+          way.value-is
+          ∙ way.cmp-in-Equal.ensures.value
+          ∙ ap (λ it. list_cmp nat_cmp it way.as_slice-in-Equal.result.now) way.as_slice.ensures.value
+          ∙ ap (list_cmp nat_cmp (words_of xs)) way.as_slice-in-Equal.ensures.value
+          ∙ sym (ap (λ it. and_then it words) (sizes ∙ way.in-Equal.is))
+      | inr way ↦
+          way.value-is
+          ∙ elim way.in_default.is [
+            | inl less ↦ less.is ∙ sym (ap (λ it. and_then it words) (sizes ∙ less.is))
+            | inr greater ↦ greater.is ∙ sym (ap (λ it. and_then it words) (sizes ∙ greater.is))
+          ]
+    ]
+
+-- ---- Showing
+
+take_one_more : (bits : List Bool) (i : ℕ) → i < length bits
+    → digits (take (suc i) bits) ≡ digits (take i bits) ++ [ cond (has bits i) 49 48 ]
+take_one_more [] _ never = absurd (omega only (never))
+take_one_more (_ ∷ _) zero _ = refl
+take_one_more (b ∷ bits) (suc i) below = λ j. cond b 49 48 ∷ take_one_more bits i (omega only (below)) j
+
+pub traits-impl-FixedBitSet-digits-loop-i-preserved : needs.traits-impl-FixedBitSet-digits-loop-i-preserved-goal
+traits-impl-FixedBitSet-digits-loop-i-preserved known =
+    let bits = known.args.self.now in
+    let i = known.loop-i.i in
+    let below : i < length bits = omega only (known.loop-i-test.is, known.len-len.ensures.value) in
+    (omega only (below, known.i.is),
+      known.push_str.ensures.value
+      ∙ ap (λ front. front ++ known.if-contains.value.now) known.loop-i.invariant.1
+      ∙ ap (λ back. digits (take i bits) ++ back) (elim known.if-contains.branch [
+        | inl way ↦
+            ap (λ it. it.now) way.value-is
+            ∙ ap (λ b. [ cond b 49 48 ]) (sym way.if-contains.is ∙ known.contains.ensures.value)
+        | inr way ↦
+            ap (λ it. it.now) way.value-is
+            ∙ ap (λ b. [ cond b 49 48 ]) (sym way.if-contains.is ∙ known.contains.ensures.value)
+      ])
+      ∙ sym (take_one_more bits i below)
+      ∙ ap (λ n. digits (take n bits)) (let next : suc i ≡ known.i.result = omega only (known.i.is) in next))
+
+pub traits-impl-FixedBitSet-digits-returns : needs.traits-impl-FixedBitSet-digits-returns-goal
+traits-impl-FixedBitSet-digits-returns known =
+    let bits = known.args.self.now in
+    known.loop-i.invariant.1
+    ∙ ap digits (take_of_length-le bits (omega only (known.loop-i-test.is, known.len-len.ensures.value)))
+
+-- ---- Operators
+
+common_shorter : (xs ys : List Bool) → length xs ≤ length ys → intersection xs ys ≡ common xs ys
+common_shorter [] _ _ = refl
+common_shorter (_ ∷ _) [] never = absurd (omega only (never))
+common_shorter (x ∷ xs) (y ∷ ys) fits = λ i. (x && y) ∷ common_shorter xs ys (omega only (fits)) i
+
+common_turned : (xs ys : List Bool) → common xs ys ≡ common ys xs
+common_turned [] [] = refl
+common_turned [] (_ ∷ _) = refl
+common_turned (_ ∷ _) [] = refl
+common_turned (x ∷ xs) (y ∷ ys) = λ i. turned x y i ∷ common_turned xs ys i
+  where
+    turned : (a b : Bool) → (a && b) ≡ (b && a)
+    turned true true = refl
+    turned true false = refl
+    turned false true = refl
+    turned false false = refl
+
+union_turned : (xs ys : List Bool) → union xs ys ≡ union ys xs
+union_turned [] [] = refl
+union_turned [] (_ ∷ _) = refl
+union_turned (_ ∷ _) [] = refl
+union_turned (x ∷ xs) (y ∷ ys) = λ i. turned x y i ∷ union_turned xs ys i
+  where
+    turned : (a b : Bool) → (a || b) ≡ (b || a)
+    turned true true = refl
+    turned true false = refl
+    turned false true = refl
+    turned false false = refl
+
+symmetric_turned : (xs ys : List Bool) → symmetric_difference xs ys ≡ symmetric_difference ys xs
+symmetric_turned [] [] = refl
+symmetric_turned [] (_ ∷ _) = refl
+symmetric_turned (_ ∷ _) [] = refl
+symmetric_turned (x ∷ xs) (y ∷ ys) = grind (symmetric_turned xs ys)
+
+pub traits-impl-BitAnd-a-FixedBitSet-for-a-FixedBitSet-bitand-returns :
+    needs.traits-impl-BitAnd-a-FixedBitSet-for-a-FixedBitSet-bitand-returns-goal
+traits-impl-BitAnd-a-FixedBitSet-for-a-FixedBitSet-bitand-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let copied = known.clone-made.ensures.value in
+    known.intersect_with.ensures.value
+    ∙ elim known.if-len-len.branch [
+      | inl way ↦
+          (λ i. intersection ((copied ∙ ap (λ it. it.now) way.value-field-0-is) i) ((way.value-field-1-is i).now))
+          ∙ common_shorter xs ys (omega only (one.1, other.1, way.if-len-len.is))
+      | inr way ↦
+          (λ i. intersection ((copied ∙ ap (λ it. it.now) way.value-field-0-is) i) ((way.value-field-1-is i).now))
+          ∙ common_shorter ys xs (omega only (one.1, other.1, way.if-len-len.is))
+          ∙ common_turned ys xs
+    ]
+
+pub traits-impl-BitOr-a-FixedBitSet-for-a-FixedBitSet-bitor-returns :
+    needs.traits-impl-BitOr-a-FixedBitSet-for-a-FixedBitSet-bitor-returns-goal
+traits-impl-BitOr-a-FixedBitSet-for-a-FixedBitSet-bitor-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let copied = known.clone-made.ensures.value in
+    known.union_with.ensures.value
+    ∙ elim known.if-len-len.branch [
+      | inl way ↦
+          (λ i. union ((copied ∙ ap (λ it. it.now) way.value-field-1-is) i) ((way.value-field-0-is i).now))
+          ∙ union_turned ys xs
+      | inr way ↦
+          λ i. union ((copied ∙ ap (λ it. it.now) way.value-field-1-is) i) ((way.value-field-0-is i).now)
+    ]
+
+pub traits-impl-BitXor-a-FixedBitSet-for-a-FixedBitSet-bitxor-returns :
+    needs.traits-impl-BitXor-a-FixedBitSet-for-a-FixedBitSet-bitxor-returns-goal
+traits-impl-BitXor-a-FixedBitSet-for-a-FixedBitSet-bitxor-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let copied = known.clone-made.ensures.value in
+    known.symmetric_difference_with.ensures.value
+    ∙ elim known.if-len-len.branch [
+      | inl way ↦
+          (λ i. symmetric_difference
+            ((copied ∙ ap (λ it. it.now) way.value-field-1-is) i) ((way.value-field-0-is i).now))
+          ∙ symmetric_turned ys xs
+      | inr way ↦
+          λ i. symmetric_difference
+            ((copied ∙ ap (λ it. it.now) way.value-field-1-is) i) ((way.value-field-0-is i).now)
+    ]
+
+-- ---- Hashing
+
+pub traits-impl-Hash-for-FixedBitSet-hash-returns : needs.traits-impl-Hash-for-FixedBitSet-hash-returns-goal
+traits-impl-Hash-for-FixedBitSet-hash-returns g known =
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    known.hash-2.ensures.value
+    ∙ (λ i. hashes.slice false (unsigned 8) (known.as_slice.ensures.value i) (known.hash.ensures.value i))
+    ∙ ap
+        (λ n. hashes.slice false (unsigned 8) (words_of known.args.self.now)
+          (unsigned 8 n (g.H-Hasher.state known.args.state.old)))
+        (sym one.1)
